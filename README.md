@@ -2,6 +2,8 @@
 
 **Play. Decode. Discover the physics of fault tolerance.**
 
+**▶ Play in your browser: https://mnoxu.github.io/syndrome-hunter/game/** (no install)
+
 Qiskit Fall Fest 2026 Hackathon, *Beyond* track (McGill prompt: gamifying error detection, mitigation and correction, error-correction sub-track).
 
 Syndrome Hunter is a game on the surface, and an interactive quantum error correction laboratory underneath:
