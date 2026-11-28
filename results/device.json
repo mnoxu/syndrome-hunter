@@ -1,0 +1,25 @@
+{
+ "backend": "fake_fez",
+ "qubits_device": 156,
+ "qubits_used": 17,
+ "rounds": 2,
+ "shots": 20000,
+ "logical": {
+  "two_qubit": 48,
+  "depth": 15
+ },
+ "device": {
+  "two_qubit": 177,
+  "depth": 162,
+  "swaps_equiv": 43
+ },
+ "median_error": {
+  "cz": 0.003103420940996582,
+  "sx": 0.00019069493869894747,
+  "readout": 0.00634765625
+ },
+ "detection_rate": {
+  "all_to_all": 0.03158333333333333,
+  "heavy_hex": 0.1007125
+ }
+}

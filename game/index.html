@@ -101,6 +101,14 @@ h1{font-family:var(--display);font-weight:800;font-size:clamp(2.2rem,5vw,3.6rem)
 #result.win{border-color:var(--ok)} #result.lose{border-color:var(--err)}
 #result strong{font-family:var(--display);font-size:1.3rem;display:block}
 #result p{margin:4px 0 0}
+.device{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:8px 0 14px;max-width:900px}
+@media (max-width:760px){.device{grid-template-columns:1fr}}
+.device div{background:var(--card);border-radius:16px;padding:16px 18px}
+.device dt{color:var(--ink-2);font-size:.92rem;margin-bottom:4px}
+.device dd{margin:0;font-variant-numeric:tabular-nums;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.device .from{color:var(--ink-2);font-size:1.2rem}
+.device b{font-family:var(--display);font-size:2rem;line-height:1}
+.device small{color:var(--err);font-weight:700;margin-left:4px}
 .tally{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0;padding-top:14px;border-top:2px solid var(--line)}
 .tally dt{color:var(--ink-2)} .tally dd{margin:0;font-weight:700;font-variant-numeric:tabular-nums}
 .check{display:flex;gap:8px;align-items:center;font-size:.95rem;margin:-6px 0 16px}
@@ -235,6 +243,10 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
         <p>With pure bit-flip noise there is no such edge. At distance 3, MWPM and maximum likelihood made the same choice for every syndrome, and at distance 5 they stayed within 1.5% of each other.</p>
       </div>
     </div>
+    <h2 style="margin-top:56px">What a real chip does to the same circuit</h2>
+    <p>The surface code wants every check to touch four neighbours. IBM’s heavy-hex chips give each qubit at most three. We transpiled our distance-3 syndrome circuit (two rounds) for a 156-qubit Heron layout and ran it with noise built from that device’s calibration data. With no error injected at all, every detector should stay dark.</p>
+    <dl class="device" id="device"></dl>
+    <p id="device-note"></p>
     <h2 style="margin-top:56px">Your own threshold curve</h2>
     <p id="you-empty">Play level 7, Find Your Threshold, to draw your logical-error curve here. It is compared with MWPM and the best possible decoder on exactly the puzzles you played, and it adds up over every run.</p>
     <div class="charts"><figure class="chart" id="chart-you" hidden></figure></div>
@@ -252,6 +264,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
 <script src="levels.js"></script>
 <script src="threshold.js"></script>
 <script src="ml_gap.js"></script>
+<script src="device.js"></script>
 <script>
 'use strict';
 const LEVELS = window.LEVELS.levels;
@@ -696,6 +709,23 @@ if (window.MLGAP) {
 
 renderVs();
 renderYou();
+if (window.DEVICE) {
+  const D = window.DEVICE, box = $('#device');
+  const rows = [['Two-qubit gates', D.logical.two_qubit, D.device.two_qubit, v => v],
+                ['Circuit depth', D.logical.depth, D.device.depth, v => v],
+                ['Detectors firing with no error', D.detection_rate.all_to_all, D.detection_rate.heavy_hex, v => `${(v * 100).toFixed(1)}%`]];
+  for (const [label, a, b, f] of rows) {
+    const wrap = document.createElement('div');
+    const dt = document.createElement('dt'); dt.textContent = label;
+    const dd = document.createElement('dd');
+    const from = document.createElement('span'); from.className = 'from'; from.textContent = f(a);
+    const to = document.createElement('b'); to.textContent = f(b);
+    const x = document.createElement('small'); x.textContent = `${(b / a).toFixed(1)}×`;
+    dd.append(from, document.createTextNode(' → '), to, x);
+    wrap.append(dt, dd); box.appendChild(wrap);
+  }
+  $('#device-note').textContent = `Left: all-to-all wiring with the chip’s median error rates (CZ ${(D.median_error.cz * 100).toFixed(2)}%, readout ${(D.median_error.readout * 100).toFixed(2)}%). Right: the real ${D.qubits_device}-qubit layout, about ${D.device.swaps_equiv} SWAPs later. The noise per gate is the same; the routing triples the false alarms. This is why IBM’s roadmap moves to qLDPC codes with longer-range couplers instead of the plain surface code. The device model uses calibrated gate and readout errors but no idle decoherence, so the real chip would do somewhat worse.`;
+}
 startLevel(1);
 </script>
 </body>
