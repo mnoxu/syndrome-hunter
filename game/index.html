@@ -205,6 +205,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
       <div>
         <h3>How you lose</h3>
         <p>Clearing the lights isn’t always enough. If the noise and your flips together form a chain from one edge to the opposite edge, every check is happy but the logical qubit has flipped. Bit-flip chains run top to bottom; phase-flip chains run left to right.</p>
+        <p>Your edge: when an amber and a blue check light up around the same qubit, a single Y error there is usually the cheapest story. The decoder can’t see that.</p>
       </div>
     </div>
     <p style="margin-top:18px">You play against minimum-weight perfect matching (MWPM, via PyMatching), the standard surface code decoder. It assumes errors are rare, so it always picks the fewest flips that clear the lights. You can beat it when the noise is heavy enough that a longer explanation becomes more likely. Every syndrome in this game was measured by a Qiskit stabilizer-measurement circuit on the Aer simulator: the code is projected into its code space, the error is applied, and the checks are measured again on fresh ancilla qubits. In Lying Lights, those ancillas also have readout errors.</p>
@@ -219,6 +220,17 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
       <figure class="chart" id="chart-cl"></figure>
       <figure class="chart" id="chart-cc"></figure>
     </div>
+    <h2 style="margin-top:56px">Where a human can beat the decoder</h2>
+    <p>MWPM looks for the fewest flips. The best possible decoder instead asks which logical outcome is most likely, adding up every error pattern that could have produced the lights. We computed that maximum-likelihood decoder exactly by enumerating the whole stabilizer group.</p>
+    <p id="ml-summary"></p>
+    <div class="charts">
+      <figure class="chart" id="chart-ml"></figure>
+      <div>
+        <h3 style="font-family:var(--display);font-size:1.25rem;margin:0 0 6px">What a decoder trap looks like</h3>
+        <p>Two Y errors sit on the same row. Each one lights an amber and a blue check. MWPM solves bit-flips and phase-flips as two separate puzzles, so it sees three cheap single flips and picks them. Those flips join the real errors into an edge-to-edge chain. A player who reads the paired lights as one Y each picks the right answer. Level 3 is built from these: half of its puzzles are traps like this one.</p>
+        <p>With pure bit-flip noise there is no such edge. At distance 3, MWPM and maximum likelihood made the same choice for every syndrome, and at distance 5 they stayed within 1.5% of each other.</p>
+      </div>
+    </div>
     <h2 style="margin-top:56px;font-size:1.8rem">You against the decoder</h2>
     <p id="vs-empty">Finish a level and your results will appear here, next to the decoder’s results on the same puzzles.</p>
     <table id="vs-table" hidden>
@@ -232,6 +244,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
 
 <script src="levels.js"></script>
 <script src="threshold.js"></script>
+<script src="ml_gap.js"></script>
 <script>
 'use strict';
 const LEVELS = window.LEVELS.levels;
@@ -429,7 +442,11 @@ function applyFix() {
     body.textContent = `The lights went out, but your flips and the noise formed a chain from edge to edge. The checks can’t see it, and the stored qubit has flipped.`;
   }
   const dec = document.createElement('p');
-  dec.textContent = st.P.mwpm_ok ? 'The decoder saved this one.' : 'The decoder failed this one too.';
+  const P = st.P;
+  dec.textContent = P.mwpm_ok ? 'The decoder saved this one.'
+    : P.ml_ok ? 'The decoder fell into a trap here: it fixed the X and Z parts separately and missed that Y errors explain both at once. The most likely explanation would have saved it.'
+    : P.ml_ok === false ? 'The decoder failed too, and so would a perfect one: the most likely explanation was simply wrong this time.'
+    : 'The decoder failed this one too.';
   R.append(head, body, dec);
   $('#board').classList.add('reveal');
   $('#board').classList.toggle('show-dec', $('#show-dec').checked);
@@ -503,9 +520,11 @@ function crossing(a, b) {   // first p where series b stops beating a (log-log i
   return null;
 }
 
-function lineChart(fig, { title, sub, data, colors, xLabel, shots }) {
-  const ds = Object.keys(data).map(Number).sort((a, b) => a - b);
-  const series = ds.map(d => ({ name: `d = ${d}`, color: colors[d], pts: data[d] }));
+function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, threshold = true, yLabel = 'Logical error rate' }) {
+  if (!series) {
+    const ds = Object.keys(data).map(Number).sort((a, b) => a - b);
+    series = ds.map(d => ({ name: `d = ${d}`, color: colors[d], pts: data[d] }));
+  }
   const W = 620, H = 380, m = { l: 58, r: 54, t: 14, b: 50 };
   const xs = series[0].pts.map(p => p[0]);
   const ys = series.flatMap(s => s.pts.map(p => p[1]).filter(v => v > 0));
@@ -533,9 +552,9 @@ function lineChart(fig, { title, sub, data, colors, xLabel, shots }) {
   }
   for (const x of xs) svgEl('text', { x: X(x), y: H - m.b + 20, 'text-anchor': 'middle', class: 'axis-t' }, svg).textContent = pct(x);
   svgEl('text', { x: (m.l + W - m.r) / 2, y: H - 6, 'text-anchor': 'middle', class: 'axis-t' }, svg).textContent = xLabel;
-  svgEl('text', { x: 14, y: (m.t + H - m.b) / 2, 'text-anchor': 'middle', class: 'axis-t', transform: `rotate(-90 14 ${(m.t + H - m.b) / 2})` }, svg).textContent = 'Logical error rate';
+  svgEl('text', { x: 14, y: (m.t + H - m.b) / 2, 'text-anchor': 'middle', class: 'axis-t', transform: `rotate(-90 14 ${(m.t + H - m.b) / 2})` }, svg).textContent = yLabel;
 
-  const pth = crossing(series[0].pts, series[series.length - 1].pts);
+  const pth = threshold && crossing(series[0].pts, series[series.length - 1].pts);
   if (pth) {
     svgEl('line', { x1: X(pth), x2: X(pth), y1: m.t, y2: H - m.b, stroke: '#1B2333', 'stroke-dasharray': '4 4', 'stroke-width': 1 }, svg);
     svgEl('text', { x: X(pth) - 6, y: m.t + 12, 'text-anchor': 'end', class: 'ann' }, svg).textContent = `threshold ≈ ${pct(pth)}`;
@@ -597,8 +616,18 @@ if (window.THRESHOLD) {
     sub: `Every gate, idle step and measurement fails with probability p. Qiskit circuits on Aer, d rounds of checks, ${T.shots.toLocaleString()} shots per point.`,
     xLabel: 'Physical error rate p per operation' });
   lineChart($('#chart-cc'), { title: 'Perfect checks (the game’s setting)', data: T.code_capacity, colors: RAMP, shots: 50000,
-    sub: 'Only data qubits fail, checks are read perfectly, as in levels 1 to 4. 50,000 samples per point.',
+    sub: 'Only data qubits fail, checks are read perfectly, as in levels 1 to 5. 50,000 samples per point.',
     xLabel: 'Bit-flip probability per qubit' });
+}
+if (window.MLGAP) {
+  const G = window.MLGAP, rows = G.dep_d3;
+  lineChart($('#chart-ml'), { title: 'Decoder against the best possible decoder', shots: G.samples, threshold: false,
+    sub: `Distance 3, depolarizing noise (X, Y and Z equally likely). ${G.samples.toLocaleString()} samples per point.`,
+    xLabel: 'Physical error rate p per qubit',
+    series: [{ name: 'MWPM', color: '#257de0', pts: rows.map(r => [r[0], r[1]]) },
+             { name: 'Most likely', color: '#f47230', pts: rows.map(r => [r[0], r[2]]) }] });
+  const gain = rows.map(r => 1 - r[2] / r[1]);
+  $('#ml-summary').textContent = `Under depolarizing noise, the best decoder makes ${Math.round(100 * Math.min(...gain))}–${Math.round(100 * Math.max(...gain))}% fewer logical errors than MWPM at distance 3. That gap is the room you have to win.`;
 }
 
 renderVs();
