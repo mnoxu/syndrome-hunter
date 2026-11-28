@@ -532,7 +532,7 @@ function update() {
   });
   const hb = $('#hint');
   hb.disabled = st.heatOn || reveal;
-  hb.textContent = st.heatOn ? `Showing chance of ${st.xOnly ? 'an X' : `an ${st.tool} or Y`} error${L.heat_exact ? '' : ' (approximate)'}`
+  hb.textContent = st.heatOn ? `Showing chance of ${st.xOnly ? 'an X' : st.tool === 'X' ? 'an X or Y' : 'a Z or Y'} error${L.heat_exact ? '' : ' (approximate)'}`
     : 'Show likely errors (−30)';
   hb.title = L.heat_exact ? 'Exact posterior per qubit, given the lights.'
     : 'Approximate: X and Z parts computed separately with 2p/3 each, ignoring Y correlations.';
