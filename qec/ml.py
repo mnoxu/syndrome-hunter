@@ -81,6 +81,40 @@ def marginals(code, noise, p, cx, cz):
     return (w.sum(1) @ ex[:, 0, :]) / W, (w.sum(0) @ ez[0]) / W
 
 
+def posterior(code, noise, p, cx, cz, top=3):
+    """Everything that could have happened, given the syndrome that (cx, cz) reproduces.
+
+    Returns (classes, chains):
+      classes: {(lx, lz): probability} where (lx, lz) says whether the truth differs from (cx, cz)
+               by logical X / logical Z. Applying (cx, cz) is right with probability classes[(0, 0)].
+      chains:  the `top` single most likely error configurations as (ex, ez, prob, (lx, lz)).
+    Exact for X / HOT (X-only), XZ and depolarizing noise, as long as the enumeration fits (d=3 any, d=5 X-only).
+    """
+    GX, GZ = _span(code.Hx), _span(code.Hz)
+    xs = [(cx ^ (code.XL if lx else 0) ^ GX, lx) for lx in (0, 1)]
+    zs = [(cz ^ (code.ZL if lz else 0) ^ GZ, lz) for lz in (0, 1)] if noise not in ('X', 'HOT') else [(cz[None, :], 0)]
+    blocks = []
+    for EX, lx in xs:
+        for EZ, lz in zs:
+            ex = np.repeat(EX, len(EZ), 0); ez = np.tile(EZ, (len(EX), 1))
+            if noise == 'DEP':
+                wt = (ex | ez).sum(1)
+                w = (p / 3) ** wt * (1 - p) ** (code.n - wt)
+            elif noise == 'XZ':
+                w = _w(ex, p) * _w(ez, p)
+            else:
+                w = _w(ex, p)
+            blocks.append((ex, ez, w, (lx, lz)))
+    W = sum(b[2].sum() for b in blocks)
+    classes = {cls: float(w.sum() / W) for _, _, w, cls in blocks}
+    chains = []
+    for ex, ez, w, cls in blocks:
+        for i in np.argsort(-w)[:top]:
+            chains.append((ex[i], ez[i], float(w[i] / W), cls))
+    chains.sort(key=lambda c: -c[2])
+    return classes, chains[:top]
+
+
 if __name__ == '__main__':
     from qec.code import SurfaceCode
     from qec.sim import mwpm_correct
@@ -108,4 +142,11 @@ if __name__ == '__main__':
     bx, bz = (w[sel] @ AX[sel]) / w[sel].sum(), (w[sel] @ AZ[sel]) / w[sel].sum()
     gx, gz = marginals(c, 'DEP', 0.1, cx, cz)
     assert np.allclose(bx, gx) and np.allclose(bz, gz)
+    # posterior: class probabilities from brute force agree, and the ML choice is the top class
+    cls, chains = posterior(c, 'DEP', 0.1, cx, cz)
+    ws = w[sel]; tx = (AX[sel] ^ cx) @ c.ZL % 2; tz = (AZ[sel] ^ cz) @ c.XL % 2
+    for (lx, lz), pr in cls.items():
+        assert np.isclose(pr, ws[(tx == lx) & (tz == lz)].sum() / ws.sum())
+    assert abs(sum(cls.values()) - 1) < 1e-9 and chains[0][2] == max(ch[2] for ch in chains)
+    assert np.isclose(chains[0][2], ws.max() / ws.sum())
     print('ml ok')

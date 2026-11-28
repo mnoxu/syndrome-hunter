@@ -11,7 +11,7 @@ import numpy as np
 import pymatching
 from qec.code import SurfaceCode
 from qec.sim import measure_puzzles, mwpm_correct, mwpm_decoders
-from qec.ml import ml_x, ml_dep, marginals
+from qec.ml import ml_x, ml_dep, marginals, posterior
 from qec.greedy import GreedyDecoder, greedy_correct
 
 PER_LEVEL = 120
@@ -151,6 +151,13 @@ def main():
             if lv['readings'] == 1:      # heat-vision hint: posterior error probability per qubit (%)
                 hx, hz = marginals(code, lv['noise'], flip_probs(lv, p), cx, cz)
                 pz['heat'] = [np.rint(100 * hx).astype(int).tolist(), np.rint(100 * hz).astype(int).tolist()]
+            if lv['readings'] == 1 and (code.d == 3 or lv['noise'] in ('X', 'HOT')):
+                cls, chains = posterior(code, lv['noise'], flip_probs(lv, p), cx, cz)
+                truth = (int((ex ^ cx) @ code.ZL % 2), int((ez ^ cz) @ code.XL % 2))
+                if 'ml_ok' in pz:        # the ML decoder must pick the most probable class
+                    assert pz['ml_ok'] == (truth == max(cls, key=cls.get)) or np.isclose(*sorted(cls.values())[-2:])
+                pz['post'] = dict(cls=[[lx, lz, round(pr, 4)] for (lx, lz), pr in cls.items()],
+                                  top=[[bits(a), bits(b), round(pr, 4), lx, lz] for a, b, pr, (lx, lz) in chains])
             for k in ('greedy_ok', 'mwpm_ok', 'wmwpm_ok', 'ml_ok'):
                 if k in pz:
                     tally[k] = tally.get(k, 0) + pz[k]

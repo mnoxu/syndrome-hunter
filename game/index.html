@@ -116,6 +116,17 @@ h1{font-family:var(--display);font-weight:800;font-size:clamp(2.2rem,5vw,3.6rem)
 .arena td{padding:2px 14px 2px 0;border:0}
 .arena .w{color:var(--ok);font-weight:700} .arena .l{color:var(--err);font-weight:700}
 #saved{border-top:0;padding-top:4px}
+.quality{margin-top:10px}
+.chains{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}
+.chains figure{margin:0;font-size:.85rem;color:var(--ink-2)}
+.chains svg{display:block;background:#fff;border-radius:8px;margin-bottom:4px}
+.chains b{color:var(--ink);font-variant-numeric:tabular-nums}
+.memtime{height:8px;background:var(--muted);border-radius:4px;overflow:hidden;margin:4px 0 4px}
+#memtime{height:100%;background:var(--ink);width:100%}
+.memnote{margin:0 0 8px;font-size:.92rem;color:var(--ink-2)}
+.burst{fill:var(--err);opacity:0;pointer-events:none;animation:burst 1.6s ease-out}
+@keyframes burst{0%{opacity:.55}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.burst{animation:none;opacity:0}}
 .tally{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0;padding-top:14px;border-top:2px solid var(--line)}
 .tally dt{color:var(--ink-2)} .tally dd{margin:0;font-weight:700;font-variant-numeric:tabular-nums}
 .check{display:flex;gap:8px;align-items:center;font-size:.95rem;margin:-6px 0 16px}
@@ -198,6 +209,21 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
         <button class="btn" id="clear">Clear flips</button>
         <button class="btn" id="hint">Show likely errors (−30)</button>
       </div>
+      <div id="confbox">
+        <span class="field-label" id="conf-label">How sure are you? <small>(optional, before you apply)</small></span>
+        <div class="seg" role="radiogroup" aria-labelledby="conf-label">
+          <button role="radio" data-conf="0.5">50%</button><button role="radio" data-conf="0.75">75%</button><button role="radio" data-conf="0.9">90%</button><button role="radio" data-conf="0.99">99%</button>
+        </div>
+      </div>
+      <div id="memctl" hidden>
+        <span class="field-label" id="memd-label">Code distance</span>
+        <div class="seg" role="radiogroup" aria-labelledby="memd-label">
+          <button role="radio" data-d="3">d = 3, 9 qubits</button><button role="radio" data-d="5">d = 5, 25 qubits</button>
+        </div>
+        <div class="memtime" aria-hidden="true"><div id="memtime"></div></div>
+        <p class="memnote" id="memtime-t"></p>
+        <p class="memnote" id="memref"></p>
+      </div>
       <div id="result" aria-live="polite"></div>
       <label class="check" id="dec-toggle" hidden><input type="checkbox" id="show-dec" checked> Show the decoder’s fix</label>
       <dl class="tally">
@@ -259,24 +285,36 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
     <p>The surface code wants every check to touch four neighbours. IBM’s heavy-hex chips give each qubit at most three. We transpiled our distance-3 syndrome circuit (two rounds) for a 156-qubit Heron layout and ran it with noise built from that device’s calibration data. With no error injected at all, every detector should stay dark.</p>
     <dl class="device" id="device"></dl>
     <p id="device-note"></p>
+    <h2 style="margin-top:56px">Cosmic rays: errors that distance cannot fix</h2>
+    <p>Everything above assumes errors strike qubits independently. Real chips also see rare events, such as cosmic-ray impacts, that disturb many neighbouring qubits at once. A bigger code suppresses independent errors exponentially, but a burst larger than the code can absorb gets through no matter what. The logical error rate stops falling and lands on a floor set by how often bursts happen.</p>
+    <div class="charts"><figure class="chart" id="chart-cosmic"></figure><figure class="chart" id="chart-surv"></figure></div>
     <h2 style="margin-top:56px">Your own threshold curve</h2>
     <p id="you-empty">Play the last level, Find Your Threshold, to draw your logical-error curve here. It is compared with MWPM and the best possible decoder on exactly the puzzles you played, and it adds up over every run.</p>
     <div class="charts"><figure class="chart" id="chart-you" hidden></figure></div>
     <h2 style="margin-top:56px;font-size:1.8rem">You against the decoder</h2>
     <p id="vs-empty">Finish a level and your results will appear here, next to the decoder’s results on the same puzzles.</p>
+    <p style="margin-top:14px">“Decision quality” is the chance your fix was right given only the lights, computed exactly from every error that could have produced them. It takes luck out of the comparison: a good guess that was unlucky still scores well.</p>
     <table id="vs-table" hidden>
-      <thead><tr><th>Level</th><th>Puzzles played</th><th>You saved</th><th>Greedy saved</th><th>MWPM saved</th><th>Best score</th></tr></thead>
+      <thead><tr><th>Level</th><th>Puzzles played</th><th>You saved</th><th>Greedy saved</th><th>MWPM saved</th><th>Your decision quality</th><th>MWPM’s</th><th>Best score</th></tr></thead>
       <tbody></tbody>
     </table>
   </div>
 </section>
 </main>
+<section class="prose" id="calibration" style="padding-top:24px">
+  <div class="wrap">
+    <h2 style="font-size:1.8rem">Are you well calibrated?</h2>
+    <p id="calib-empty">Pick a confidence before applying a fix on levels 1, 2, 3, 6 or 8. This table then compares how sure you said you were with how likely your fixes really were to be right.</p>
+    <table id="calib" hidden><thead><tr><th>You said</th><th>Answers</th><th>Real chance your fix was right</th><th>Saved in practice</th></tr></thead><tbody></tbody></table>
+  </div>
+</section>
 <footer class="wrap">Built for Qiskit Fall Fest 2026 with Qiskit, Qiskit Aer and PyMatching. Rotated surface code; greedy, MWPM, noise-aware MWPM and exact maximum-likelihood decoding.</footer>
 
 <script src="levels.js"></script>
 <script src="threshold.js"></script>
 <script src="ml_gap.js"></script>
 <script src="device.js"></script>
+<script src="cosmic.js"></script>
 <script>
 'use strict';
 const LEVELS = window.LEVELS.levels;
@@ -293,6 +331,9 @@ const bitsOf = s => Array.from(s, Number);
 const xor = (s, arr) => s.q.reduce((a, q) => a ^ arr[q], 0);
 const stats = JSON.parse(localStorage.getItem('sh-stats') || '{}');
 const sweep = JSON.parse(localStorage.getItem('sh-sweep') || '{}');
+const calib = JSON.parse(localStorage.getItem('sh-calib') || '[]');
+const survBest = JSON.parse(localStorage.getItem('sh-surv') || '{}');
+const fp = v => v > 0 && v < 0.01 ? '<1%' : `${Math.round(v * 100)}%`;
 let st = null;
 const DECODERS = [['greedy_ok', 'Greedy'], ['mwpm_ok', 'MWPM'], ['wmwpm_ok', 'Noise-aware MWPM'], ['ml_ok', 'Best possible']];
 
@@ -304,10 +345,15 @@ function renderLevels() {
     const b = document.createElement('button');
     const num = document.createElement('b'); num.textContent = L.id;
     b.append(num, document.createTextNode(L.name));
-    b.setAttribute('aria-current', String(st && st.L.id === L.id));
+    b.setAttribute('aria-current', String(!!st && st.mode !== 'survival' && st.L.id === L.id));
     b.onclick = () => startLevel(L.id);
     li.appendChild(b); ol.appendChild(li);
   }
+  const li = document.createElement('li'), b = document.createElement('button'), num = document.createElement('b');
+  num.textContent = MEM_ID; b.append(num, document.createTextNode('Quantum Memory'));
+  b.setAttribute('aria-current', String(!!st && st.mode === 'survival'));
+  b.onclick = () => startSurvival(3);
+  li.appendChild(b); ol.appendChild(li);
 }
 
 function shuffle(a) {
@@ -316,6 +362,9 @@ function shuffle(a) {
 }
 
 function startLevel(id) {
+  if (id === MEM_ID) return startSurvival(st && st.mode === 'survival' ? st.L.d : 3);
+  memStop();
+  $('#memctl').hidden = true;
   const L = LEVELS[id - 1];
   const round = L.round || ROUND;
   let order;
@@ -324,7 +373,7 @@ function startLevel(id) {
     order = L.sweep.flatMap(p => shuffle([...L.puzzles.keys()].filter(i => L.puzzles[i].p === p)).slice(0, per));
   } else order = shuffle([...L.puzzles.keys()]).slice(0, round);
   st = { L, order, round, k: 0, score: 0, you: 0, dec: 0, log: [], tool: 'X', xOnly: L.noise === 'X' || L.noise === 'HOT',
-         decs: DECODERS.filter(([k]) => k in L.puzzles[0]), saved: {} };
+         decs: DECODERS.filter(([k]) => k in L.puzzles[0]), saved: {}, qsum: { you: 0, dec: 0, best: 0, n: 0 } };
   const sv = $('#saved'); sv.textContent = '';
   for (const [k, name] of [['you', 'You'], ...st.decs]) {
     st.saved[k] = 0;
@@ -421,8 +470,9 @@ function loadPuzzle() {
   $('#apply').textContent = 'Apply fix';
   $('#clear').disabled = false;
   $('#readbox').hidden = L.readings < 2;
-  st.heatOn = false;
+  st.heatOn = false; st.conf = null;
   $('#hint').hidden = !P.heat;
+  $('#confbox').hidden = !P.post;
   update();
   const b = $('#board'); b.classList.remove('arrive'); void b.getBBox(); b.classList.add('arrive');
 }
@@ -467,15 +517,18 @@ function update() {
   const hb = $('#hint');
   hb.disabled = st.heatOn || reveal;
   hb.textContent = st.heatOn ? `Showing likely ${st.xOnly ? 'X' : st.tool} errors` : 'Show likely errors (−30)';
-  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.tool === st.tool)));
+  document.querySelectorAll('#tools .seg button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.tool === st.tool)));
+  document.querySelectorAll('#confbox .seg button').forEach(b => b.setAttribute('aria-checked', String(+b.dataset.conf === st.conf)));
   $('#read-text').textContent = `Readings taken: ${st.shown} of ${L.readings}. Tiles show the majority; striped tiles are a tie.`;
   $('#remeasure').disabled = reveal || st.shown >= L.readings;
   $('#t-puzzle').textContent = `${Math.min(st.k + 1, st.round)} of ${st.round}` + (L.sweep ? `, noise ${Math.round(st.P.p * 100)}%` : '');
   $('#t-score').textContent = st.score;
   for (const k in st.saved) $(`#t-${k}`).textContent = `${st.saved[k]} of ${st.k + (reveal ? 1 : 0)}`;
+  if (st.mode === 'survival') memStatus();
 }
 
 function applyFix() {
+  if (st.mode === 'survival') return st.phase === 'play' ? memApply() : startSurvival(st.L.d);
   if (st.phase === 'reveal') return next();
   if (st.phase === 'done') return startLevel(st.L.id);
   const { L } = st;
@@ -483,6 +536,15 @@ function applyFix() {
   const left = L.stabs.filter(s => xor(s, s.type === 'Z' ? rx : rz)).length;
   const logX = L.zl.reduce((a, q) => a ^ rx[q], 0), logZ = L.xl.reduce((a, q) => a ^ rz[q], 0);
   const ok = !left && !logX && !logZ;
+  let q = null;                       // decision quality: chance this fix is right, given only the lights
+  if (st.P.post) {
+    const lx = L.zl.reduce((a, i) => a ^ st.cx[i] ^ st.mx[i], 0), lz = L.xl.reduce((a, i) => a ^ st.cz[i] ^ st.mz[i], 0);
+    const cp = (x, z) => (st.P.post.cls.find(c => c[0] === x && c[1] === z) || [0, 0, 0])[2];
+    q = { you: left ? 0 : cp(lx, lz), dec: cp(0, 0), best: Math.max(...st.P.post.cls.map(c => c[2])), lx, lz, left };
+    for (const k of ['you', 'dec', 'best']) st.qsum[k] += q[k];
+    st.qsum.n++;
+    if (st.conf) { calib.push([st.conf, q.you, ok ? 1 : 0]); localStorage.setItem('sh-calib', JSON.stringify(calib.slice(-1000))); }
+  }
   const secs = (performance.now() - st.t0) / 1000;
   const speed = ok ? Math.round(50 * Math.max(0, 1 - secs / 45)) : 0;
   const cost = 20 * (st.shown - 1) + (st.heatOn ? 30 : 0);
@@ -520,6 +582,7 @@ function applyFix() {
     const c = r.insertCell(); c.className = won ? 'w' : 'l'; c.textContent = won ? '✓ saved' : '✗ lost';
   }
   R.append(head, body, dec, tbl);
+  if (q) R.append(...ambiguity(q));
   $('#board').classList.add('reveal');
   $('#board').classList.toggle('show-dec', $('#show-dec').checked);
   $('#dec-toggle').hidden = false;
@@ -542,6 +605,13 @@ function next() {
   const p = document.createElement('p');
   p.textContent = `You saved ${st.you} of ${st.round}, the decoder saved ${st.dec} of ${st.round}. Final score ${st.score}.`;
   R.append(head, p);
+  if (st.qsum.n) {
+    const Q = st.qsum, qp = document.createElement('p');
+    qp.textContent = `With luck taken out: the average chance your fixes were right was ${fp(Q.you / Q.n)}, MWPM’s ${fp(Q.dec / Q.n)}, the best possible ${fp(Q.best / Q.n)}.`;
+    R.appendChild(qp);
+    s.qy = (s.qy || 0) + Q.you; s.qd = (s.qd || 0) + Q.dec; s.qn = (s.qn || 0) + Q.n;
+    localStorage.setItem('sh-stats', JSON.stringify(stats));
+  }
   if (st.L.sweep) {
     for (const r of st.log) {
       const c = sweep[r.p] || (sweep[r.p] = { n: 0, you: 0, mwpm: 0, ml: 0 });
@@ -555,9 +625,9 @@ function next() {
   }
   $('#apply').textContent = 'Play this level again';
   $('#dec-toggle').hidden = true;
-  if (id < LEVELS.length) {
+  if (id < MEM_ID) {
     const nb = document.createElement('button'); nb.className = 'btn'; nb.style.marginTop = '10px';
-    nb.textContent = `Go to level ${id + 1}`; nb.onclick = () => startLevel(id + 1);
+    nb.textContent = id + 1 === MEM_ID ? 'Try Quantum Memory' : `Go to level ${id + 1}`; nb.onclick = () => startLevel(id + 1);
     R.appendChild(nb);
   }
   renderVs();
@@ -568,7 +638,9 @@ $('#clear').onclick = () => { if (st.phase !== 'play') return; st.cx.fill(0); st
 $('#hint').onclick = () => { if (st.phase === 'play' && st.P.heat) { st.heatOn = true; update(); } };
 $('#remeasure').onclick = () => { if (st.shown < st.L.readings) { st.shown++; update(); } };
 $('#show-dec').onchange = e => $('#board').classList.toggle('show-dec', e.target.checked);
-document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { st.tool = b.dataset.tool; update(); });
+document.querySelectorAll('#tools .seg button').forEach(b => b.onclick = () => { st.tool = b.dataset.tool; update(); });
+document.querySelectorAll('#confbox .seg button').forEach(b => b.onclick = () => { if (st.phase === 'play') { st.conf = +b.dataset.conf; update(); } });
+document.querySelectorAll('#memctl .seg button').forEach(b => b.onclick = () => startSurvival(+b.dataset.d));
 document.addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('.qubit, input, button')) return;
   const k = e.key.toLowerCase();
@@ -597,12 +669,191 @@ function renderVs() {
     const s = stats[L.id]; if (!s) continue; any = true;
     const tr = document.createElement('tr');
     const pc = v => v == null ? '–' : `${Math.round(100 * v / s.played)}%`;
-    for (const v of [`${L.id}. ${L.name}`, s.played, pc(s.you), pc(s.greedy), pc(s.dec), s.best]) {
+    for (const v of [`${L.id}. ${L.name}`, s.played, pc(s.you), pc(s.greedy), pc(s.dec), s.qn ? fp(s.qy / s.qn) : '–', s.qn ? fp(s.qd / s.qn) : '–', s.best]) {
       const td = document.createElement('td'); td.textContent = v; tr.appendChild(td);
     }
     tb.appendChild(tr);
   }
   $('#vs-table').hidden = !any; $('#vs-empty').hidden = any;
+  const cb = $('#calib tbody'); cb.textContent = '';
+  for (const c of [0.5, 0.75, 0.9, 0.99]) {
+    const rows = calib.filter(r => r[0] === c); if (!rows.length) continue;
+    const tr = cb.insertRow();
+    for (const v of [fp(c), rows.length, fp(rows.reduce((a, r) => a + r[1], 0) / rows.length), fp(rows.reduce((a, r) => a + r[2], 0) / rows.length)])
+      tr.insertCell().textContent = v;
+  }
+  $('#calib').hidden = !calib.length; $('#calib-empty').hidden = !!calib.length;
+}
+
+// ---------------------------------------------------------------- what really happened (posterior)
+function chainThumb(L, exs, ezs) {
+  const c = 16, pad = 10, size = 2 * pad + (L.d - 1) * c;
+  const svg = svgEl('svg', { width: size, height: size, viewBox: `0 0 ${size} ${size}`, 'aria-hidden': 'true' });
+  for (let k = 0; k < L.d; k++) {
+    svgEl('line', { x1: pad, x2: pad + (L.d - 1) * c, y1: pad + k * c, y2: pad + k * c, stroke: '#C9D1DC' }, svg);
+    svgEl('line', { y1: pad, y2: pad + (L.d - 1) * c, x1: pad + k * c, x2: pad + k * c, stroke: '#C9D1DC' }, svg);
+  }
+  L.data.forEach(([r, col], q) => {
+    const x = +exs[q], z = +ezs[q], hit = x || z;
+    svgEl('circle', { cx: pad + col * c, cy: pad + r * c, r: hit ? 6 : 3, fill: hit ? '#C2255C' : '#fff', stroke: hit ? '#C2255C' : '#1B2333', 'stroke-width': 1.5 }, svg);
+    if (hit) svgEl('text', { x: pad + col * c, y: pad + r * c + 3.5, 'text-anchor': 'middle', 'font-size': 9, 'font-weight': 700, fill: '#fff' }, svg)
+      .textContent = x && z ? 'Y' : x ? 'X' : 'Z';
+  });
+  return svg;
+}
+
+function ambiguity(q) {
+  const out = [], P = st.P;
+  const qp = document.createElement('p'); qp.className = 'quality';
+  qp.textContent = q.left
+    ? `Your fix left lights on, so it could not be right. MWPM’s fix had a ${fp(q.dec)} chance; the best possible choice ${fp(q.best)}.`
+    : `Given only the lights, your fix had a ${fp(q.you)} chance of being right. MWPM’s: ${fp(q.dec)}. Best possible: ${fp(q.best)}.`;
+  out.push(qp);
+  const det = document.createElement('details');
+  const sm = document.createElement('summary'); sm.textContent = 'What really happened? The three likeliest explanations';
+  const box = document.createElement('div'); box.className = 'chains';
+  for (const [exs, ezs, pr, clx, clz] of P.post.top) {
+    const f = document.createElement('figure');
+    const b = document.createElement('b'); b.textContent = fp(pr);
+    const cap = document.createElement('div');
+    cap.append(b, document.createTextNode(q.left ? '' : (clx === q.lx && clz === q.lz ? ', your fix survives' : ', your fix fails')));
+    f.append(chainThumb(st.L, exs, ezs), cap);
+    box.appendChild(f);
+  }
+  const note = document.createElement('p'); note.className = 'memnote';
+  note.textContent = 'Every one of these produces exactly the lights you saw. The checks cannot tell them apart; only their probabilities differ.';
+  det.append(sm, box, note);
+  out.push(det);
+  return out;
+}
+
+// ---------------------------------------------------------------- quantum memory (survival mode)
+const MEM_ID = LEVELS.length + 1;
+const SURV = window.COSMIC ? window.COSMIC.survival : { p: 0.03, q: 0.03, r: 1, decoder: {} };
+
+function memStop() { if (st) { clearInterval(st.timer); clearTimeout(st.quiet); } }
+
+function startSurvival(d) {
+  memStop();
+  const g = LEVELS.find(l => l.d === d && l.noise === 'DEP');
+  const L = { ...g, id: MEM_ID, name: 'Quantum Memory', mode: 'survival', readings: 1, puzzles: [], pmap: null, sweep: null,
+    blurb: `Keep one logical qubit alive as long as you can. Every cycle brings new errors (${Math.round(SURV.p * 100)}% per qubit), ` +
+           `and now and then a cosmic ray hits a whole patch. Clear the lights before the timer runs out: miss three cycles in a row and the backlog wins.` };
+  const n = L.data.length, z = () => new Array(n).fill(0);
+  st = { L, mode: 'survival', tool: 'X', xOnly: false, decs: [], saved: {}, k: 0, round: 1, score: 0, cycles: 0, misses: 0,
+         phase: 'play', shown: 1, ex: z(), ez: z(), cx: z(), cz: z(), mx: z(), mz: z(), P: { p: SURV.p }, heatOn: false, conf: null };
+  renderLevels();
+  $('#lvl-num').textContent = `Survival mode, distance ${d}`;
+  $('#lvl-name').textContent = L.name;
+  $('#lvl-blurb').textContent = L.blurb;
+  for (const id of ['#hint', '#readbox', '#confbox', '#dec-toggle']) $(id).hidden = true;
+  $('#tools').hidden = false; $('#memctl').hidden = false; $('#saved').textContent = '';
+  $('#clear').disabled = false; $('#apply').textContent = 'Apply fix';
+  $('#board').classList.remove('reveal', 'show-dec');
+  buildBoard();
+  memMsg('');
+  memCycle();
+}
+
+function pauli(q) { const k = Math.floor(Math.random() * 3); if (k !== 2) st.ex[q] ^= 1; if (k !== 0) st.ez[q] ^= 1; }
+const synd = (L, ex, ez) => L.stabs.map(s => xor(s, s.type === 'Z' ? ex : ez));
+const memLogical = (rx, rz) => st.L.zl.reduce((a, q) => a ^ rx[q], 0) || st.L.xl.reduce((a, q) => a ^ rz[q], 0);
+
+function memAddErrors() {
+  const L = st.L;
+  for (let q = 0; q < L.data.length; q++) if (Math.random() < SURV.p) pauli(q);
+  let burst = null;
+  if (Math.random() < SURV.q) {               // cosmic ray: every qubit in a patch is hit with probability 1/2
+    const r0 = Math.floor(Math.random() * L.d), c0 = Math.floor(Math.random() * L.d);
+    burst = { r0, c0, n: 0 };
+    L.data.forEach(([r, c], q) => {
+      if (Math.abs(r - r0) <= SURV.r && Math.abs(c - c0) <= SURV.r) { burst.n++; if (Math.random() < 0.5) pauli(q); }
+    });
+  }
+  st.reads = [synd(L, st.ex, st.ez)];
+  return burst;
+}
+
+function flashBurst(b) {
+  const r = SURV.r, x0 = PAD + Math.max(0, b.c0 - r) * S - S / 2, y0 = PAD + Math.max(0, b.r0 - r) * S - S / 2;
+  const x1 = PAD + Math.min(st.L.d - 1, b.c0 + r) * S + S / 2, y1 = PAD + Math.min(st.L.d - 1, b.r0 + r) * S + S / 2;
+  const el = svgEl('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 18, class: 'burst' }, $('#board'));
+  setTimeout(() => el.remove(), 1700);
+}
+
+function memCycle(note = '') {
+  const burst = memAddErrors();
+  if (burst) flashBurst(burst);
+  const lead = note + (burst ? `Cosmic ray! A burst hit the ${burst.n} qubits around row ${burst.r0 + 1}, column ${burst.c0 + 1}. ` : '');
+  if (!st.reads[0].some(Boolean)) {           // nothing lit this cycle
+    if (memLogical(st.ex, st.ez)) return memOver('An error chain crossed the whole code without lighting a single check. No decoder could have caught it.');
+    st.ex.fill(0); st.ez.fill(0); st.cx.fill(0); st.cz.fill(0); st.misses = 0;
+    st.cycles++; update(); memMsg(lead + 'Quiet cycle: no checks fired.');
+    st.quiet = setTimeout(memCycle, burst ? 1600 : 650);
+    return;
+  }
+  memMsg(lead);
+  update(); memTimer();
+}
+
+function memTimer() {
+  clearInterval(st.timer);
+  const T = st.L.d === 3 ? 20 : 30; st.t0 = performance.now();
+  const tick = () => {
+    const left = T - (performance.now() - st.t0) / 1000;
+    $('#memtime').style.width = `${Math.max(0, left / T) * 100}%`;
+    $('#memtime-t').textContent = `${Math.max(0, Math.ceil(left))} s left in this cycle`;
+    if (left <= 0) { clearInterval(st.timer); memTimeout(); }
+  };
+  tick(); st.timer = setInterval(tick, 100);
+}
+
+function memTimeout() {
+  st.misses++;
+  if (st.misses >= 3) return memOver('Three cycles in a row went by undecoded, and the errors piled up faster than you could clear them. This is the backlog problem every real-time decoder has to beat.');
+  st.cycles++;
+  memCycle(`Too slow: new errors landed on top of the old ones. ${3 - st.misses} more missed cycle${st.misses === 2 ? '' : 's'} and the memory is lost. `);
+}
+
+function memApply() {
+  const rx = st.ex.map((v, i) => v ^ st.cx[i]), rz = st.ez.map((v, i) => v ^ st.cz[i]);
+  if (synd(st.L, rx, rz).some(Boolean)) return memMsg('Some checks are still lit. Clear every light before applying.');
+  if (memLogical(rx, rz)) return memOver('Every light was out, but your flips and the noise formed an edge-to-edge chain. The stored qubit flipped.');
+  clearInterval(st.timer); st.misses = 0; st.cycles++;
+  for (const a of [st.ex, st.ez, st.cx, st.cz]) a.fill(0);
+  memCycle('Cycle cleared. ');
+}
+
+function memOver(msg) {
+  memStop();
+  st.phase = 'reveal';
+  const d = st.L.d, best = Math.max(survBest[d] || 0, st.cycles), rec = st.cycles > (survBest[d] || 0);
+  survBest[d] = best; localStorage.setItem('sh-surv', JSON.stringify(survBest));
+  $('#board').classList.add('reveal');
+  const R = $('#result'); R.textContent = ''; R.className = 'lose';
+  const head = document.createElement('strong'); head.textContent = `Memory lost after ${st.cycles} cycle${st.cycles === 1 ? '' : 's'}`;
+  const a = document.createElement('p'); a.textContent = msg;
+  const D = SURV.decoder[d];
+  const b = document.createElement('p');
+  b.textContent = (rec ? 'New personal best. ' : `Your best at d = ${d}: ${best} cycles. `) +
+    (D ? `MWPM, with no time limit, lasts ${Math.round(D.life_cosmic)} cycles on average at these settings (${Math.round(D.life)} without cosmic rays).` : '');
+  R.append(head, a, b);
+  $('#apply').textContent = 'Start a new memory'; $('#clear').disabled = true;
+  update();
+}
+
+function memMsg(t) {
+  const R = $('#result'); R.className = ''; R.textContent = '';
+  if (t) { const p = document.createElement('p'); p.textContent = t; R.appendChild(p); }
+}
+
+function memStatus() {
+  const d = st.L.d, D = SURV.decoder[d];
+  $('#t-puzzle').textContent = `Cycle ${st.cycles + 1}`;
+  $('#t-score').textContent = `${st.cycles} cycle${st.cycles === 1 ? '' : 's'} survived`;
+  $('#memref').textContent = `Your best at d = ${d}: ${survBest[d] || 0} cycles.` +
+    (D ? ` MWPM averages ${Math.round(D.life_cosmic)} here (no time limit).` : '');
+  document.querySelectorAll('#memctl .seg button').forEach(b => b.setAttribute('aria-checked', String(+b.dataset.d === d)));
 }
 
 // ---------------------------------------------------------------- charts
@@ -621,27 +872,28 @@ function crossing(a, b) {   // first p where series b stops beating a (log-log i
   return null;
 }
 
-function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, threshold = true, yLabel = 'Logical error rate', log = true }) {
+function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, threshold = true, yLabel = 'Logical error rate', log = true,
+                          xlog = log, xfmt = pct, xName = 'Physical error', xTicks = null, markers = true }) {
   if (!series) {
     const ds = Object.keys(data).map(Number).sort((a, b) => a - b);
     series = ds.map(d => ({ name: `d = ${d}`, color: colors[d], pts: data[d] }));
   }
-  const W = 620, H = 380, m = { l: 58, r: 96, t: 14, b: 50 };
+  const W = 620, H = 380, m = { l: 72, r: 104, t: 14, b: 50 };
   const xs = series[0].pts.map(p => p[0]);
   const ys = series.flatMap(s => s.pts.map(p => p[1]).filter(v => v > 0));
   const xlo = xs[0], xhi = xs[xs.length - 1];
   let ylo, yhi, X, Y, yTicks;
   if (log) {
     ylo = 10 ** Math.floor(Math.log10(Math.min(...ys))); yhi = 10 ** Math.ceil(Math.log10(Math.max(...ys)));
-    X = x => m.l + (Math.log(x / xlo) / Math.log(xhi / xlo)) * (W - m.l - m.r);
     Y = y => H - m.b - (Math.log(y / ylo) / Math.log(yhi / ylo)) * (H - m.t - m.b);
     yTicks = []; for (let e = Math.log10(ylo); e <= Math.log10(yhi) + 1e-9; e++) yTicks.push(10 ** e);
   } else {
     ylo = 0; yhi = Math.max(0.2, Math.ceil(Math.max(0, ...ys) * 5) / 5);
-    X = x => m.l + ((x - xlo) / ((xhi - xlo) || 1)) * (W - m.l - m.r);
     Y = y => H - m.b - (y / yhi) * (H - m.t - m.b);
     const step = yhi > 0.5 ? 0.2 : 0.1; yTicks = []; for (let v = 0; v <= yhi + 1e-9; v += step) yTicks.push(+v.toFixed(2));
   }
+  X = xlog ? x => m.l + (Math.log(x / xlo) / Math.log(xhi / xlo)) * (W - m.l - m.r)
+           : x => m.l + ((x - xlo) / ((xhi - xlo) || 1)) * (W - m.l - m.r);
 
   fig.textContent = '';
   const h = document.createElement('h3'); h.textContent = title;
@@ -659,9 +911,9 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
     svgEl('line', { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), class: 'grid' }, svg);
     svgEl('text', { x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end', class: 'axis-t' }, svg).textContent = pct(v);
   }
-  for (const x of xs) svgEl('text', { x: X(x), y: H - m.b + 20, 'text-anchor': 'middle', class: 'axis-t' }, svg).textContent = pct(x);
+  for (const x of (xTicks || xs)) svgEl('text', { x: X(x), y: H - m.b + 20, 'text-anchor': 'middle', class: 'axis-t' }, svg).textContent = xfmt(x);
   svgEl('text', { x: (m.l + W - m.r) / 2, y: H - 6, 'text-anchor': 'middle', class: 'axis-t' }, svg).textContent = xLabel;
-  svgEl('text', { x: 14, y: (m.t + H - m.b) / 2, 'text-anchor': 'middle', class: 'axis-t', transform: `rotate(-90 14 ${(m.t + H - m.b) / 2})` }, svg).textContent = yLabel;
+  svgEl('text', { x: 12, y: (m.t + H - m.b) / 2, 'text-anchor': 'middle', class: 'axis-t', transform: `rotate(-90 12 ${(m.t + H - m.b) / 2})` }, svg).textContent = yLabel;
 
   const pth = threshold && crossing(series[0].pts, series[series.length - 1].pts);
   const ds0 = series[0].name.replace('d = ', ''), dsN = series[series.length - 1].name.replace('d = ', '');
@@ -672,11 +924,12 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
   for (const s of series) {
     const pts = s.pts.filter(q => !log || q[1] > 0);
     svgEl('polyline', { points: pts.map(q => `${X(q[0])},${Y(q[1])}`).join(' '), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', ...(s.dash ? { 'stroke-dasharray': '6 5' } : {}) }, svg);
-    for (const q of pts) svgEl('circle', { cx: X(q[0]), cy: Y(q[1]), r: 4, fill: s.color, stroke: '#fff', 'stroke-width': 2 }, svg);
+    if (markers) for (const q of pts) svgEl('circle', { cx: X(q[0]), cy: Y(q[1]), r: 4, fill: s.color, stroke: '#fff', 'stroke-width': 2 }, svg);
   }
   // direct labels at the right end, nudged apart
-  const ends = series.map(s => { const q = s.pts[s.pts.length - 1]; return { s, y: Y(q[1]) }; }).sort((a, b) => a.y - b.y);
+  const ends = series.map(s => { const q = [...s.pts].reverse().find(q => !log || q[1] > 0) || s.pts[0]; return { s, y: Y(Math.max(q[1], log ? ylo : 0)) }; }).sort((a, b) => a.y - b.y);
   for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
+  for (let i = ends.length - 1; i >= 0; i--) ends[i].y = Math.min(ends[i].y, i === ends.length - 1 ? H - m.b - 22 : ends[i + 1].y - 15);   // keep clear of the x axis
   for (const e of ends) svgEl('text', { x: X(xhi) + 9, y: e.y + 4, class: 'lbl' }, svg).textContent = e.s.name;
 
   // hover / focus layer: crosshair snaps to nearest p, one tooltip lists every series
@@ -689,7 +942,7 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
     cur = i; const x = X(xs[i]);
     hair.setAttribute('x1', x); hair.setAttribute('x2', x); hair.style.opacity = .5;
     tip.textContent = '';
-    const hd = document.createElement('div'); hd.className = 'h'; hd.textContent = `Physical error ${pct(xs[i])}`; tip.appendChild(hd);
+    const hd = document.createElement('div'); hd.className = 'h'; hd.textContent = `${xName} ${xfmt(xs[i])}`; tip.appendChild(hd);
     for (const s of [...series].reverse()) {
       const row = document.createElement('div'); row.className = 'row';
       row.innerHTML = `<svg width="14" height="4"><line x1="0" y1="2" x2="14" y2="2" stroke="${s.color}" stroke-width="3"/></svg>`;
@@ -716,8 +969,8 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
   const det = document.createElement('details');
   const sm = document.createElement('summary'); sm.textContent = 'Show as table'; det.appendChild(sm);
   const tbl = document.createElement('table');
-  const hr = tbl.insertRow(); for (const t of ['Physical error', ...series.map(s => s.name)]) { const th = document.createElement('th'); th.textContent = t; hr.appendChild(th); }
-  xs.forEach((x, i) => { const r = tbl.insertRow(); r.insertCell().textContent = pct(x); for (const s of series) r.insertCell().textContent = !s.pts[i] ? 'not run yet' : s.pts[i][1] > 0 ? pct(s.pts[i][1]) : '0'; });
+  const hr = tbl.insertRow(); for (const t of [xName, ...series.map(s => s.name)]) { const th = document.createElement('th'); th.textContent = t; hr.appendChild(th); }
+  xs.forEach((x, i) => { const r = tbl.insertRow(); r.insertCell().textContent = xfmt(x); for (const s of series) r.insertCell().textContent = !s.pts[i] ? 'not run yet' : s.pts[i][1] > 0 ? pct(s.pts[i][1]) : '0'; });
   det.appendChild(tbl); fig.appendChild(det);
 }
 
@@ -752,6 +1005,22 @@ if (window.MLGAP) {
 
 renderVs();
 renderYou();
+if (window.COSMIC) {
+  const C = window.COSMIC, F = C.floor, ds = Object.keys(F.none).map(Number);
+  const mk = k => ds.map(d => [d, F[k][d]]);
+  lineChart($('#chart-cosmic'), { title: 'Bigger codes cannot outrun correlated bursts', threshold: false, xlog: false,
+    xfmt: v => `d=${v}`, xName: 'Distance', shots: 200000, xLabel: 'Code distance',
+    sub: `Bit-flips at ${pct(C.p)} per qubit, plus a burst in ${pct(C.q)} of cycles that flips each qubit in the hit patch with probability 1/2. MWPM, 200,000 cycles per point.`,
+    series: [{ name: 'No bursts', color: '#257de0', pts: mk('none') }, { name: '3×3 bursts', color: '#f47230', pts: mk('r1') },
+             { name: '5×5 bursts', color: '#00b894', pts: mk('r2') }, { name: 'Whole chip', color: '#f2a600', pts: mk('chip') }] });
+  const D = C.survival.decoder, ts = Array.from({ length: 31 }, (_, i) => i * 10);
+  const curve = pl => ts.map(t => [t, (1 - pl) ** t]);
+  lineChart($('#chart-surv'), { title: 'How long a logical qubit lives', threshold: false, log: false, xlog: false, markers: false,
+    xfmt: v => `${v}`, xName: 'Cycle', xTicks: [0, 50, 100, 150, 200, 250, 300], yLabel: 'Chance still intact', xLabel: 'Error-correction cycles',
+    sub: `Quantum Memory settings: ${pct(C.survival.p)} depolarizing noise per cycle, cosmic rays in ${pct(C.survival.q)} of cycles. MWPM with no time limit; P(t) = (1 − p_L)^t.`,
+    series: [{ name: 'd = 3', color: '#84b9f3', pts: curve(D[3].pl) }, { name: 'd = 3, cosmic', color: '#84b9f3', dash: true, pts: curve(D[3].pl_cosmic) },
+             { name: 'd = 5', color: '#1b64be', pts: curve(D[5].pl) }, { name: 'd = 5, cosmic', color: '#1b64be', dash: true, pts: curve(D[5].pl_cosmic) }] });
+}
 if (window.DEVICE) {
   const D = window.DEVICE, box = $('#device');
   const rows = [['Two-qubit gates', D.logical.two_qubit, D.device.two_qubit, v => v],
