@@ -78,6 +78,7 @@ h1{font-family:var(--display);font-weight:800;font-size:clamp(2.2rem,5vw,3.6rem)
 .dec-pair{stroke:var(--ok);stroke-width:5;stroke-dasharray:2 9;stroke-linecap:round;opacity:0;pointer-events:none}
 .reveal.show-dec .dec-pair{opacity:1}
 .pmeta{color:var(--ink-2);font-size:.92rem;margin:-8px 0 14px}
+.reveal .heat-t{display:none}
 .reveal .err-ring.on,.reveal .err-tag.on{opacity:1}
 .reveal.show-dec .dec-ring.on{opacity:1}
 .reveal .qubit{cursor:default}
@@ -118,7 +119,8 @@ h1{font-family:var(--display);font-weight:800;font-size:clamp(2.2rem,5vw,3.6rem)
 .arena{margin:10px 0 0;font-size:.92rem}
 .arena td{padding:2px 14px 2px 0;border:0}
 .arena .w{color:var(--ok);font-weight:700} .arena .l{color:var(--err);font-weight:700}
-#saved{border-top:0;padding-top:4px}
+#saved{border-top:0;padding-top:4px;grid-template-columns:1fr auto}
+.tally dd{white-space:nowrap}
 .quality{margin-top:10px}
 .chains{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}
 .chains figure{margin:0;font-size:.85rem;color:var(--ink-2)}
@@ -279,6 +281,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
         <h3 style="font-family:var(--display);font-size:1.25rem;margin:0 0 6px">What a decoder trap looks like</h3>
         <p>Two Y errors sit on the same row. Each one lights an amber and a blue check. MWPM solves bit-flips and phase-flips as two separate puzzles, so it sees three cheap single flips and picks them. Those flips join the real errors into an edge-to-edge chain. A player who reads the paired lights as one Y each picks the right answer. Level 3 is built from these: half of its puzzles are traps like this one.</p>
         <p>With pure bit-flip noise there is no such edge. Computed exactly with syndrome-space dynamic programming, MWPM is optimal at distance 3 and at most about 1% off at distance 5.</p>
+        <p>Scope: “exact” here means exact for the game’s model, perfect syndrome measurements and independent errors on data qubits. Gate faults, hook errors and measurement errors are covered by the circuit-level simulations above, which are sampled.</p>
         <p>How we compute “exact”: rather than listing every possible error (2<sup>25</sup> of them at distance 5), we push probability through a table indexed by the syndrome and the logical outcome, one qubit at a time. The table has 2<sup>13</sup> entries at distance 5 and gives the probability of every syndrome with each logical outcome, so the optimum, and the error rate of any decoder, comes out with no sampling noise.</p>
       </div>
     </div>
@@ -346,7 +349,7 @@ const survBest = JSON.parse(localStorage.getItem('sh-surv') || '{}');
 const fp = v => v > 0 && v < 0.01 ? '<1%' : `${Math.round(v * 100)}%`;
 const rating = JSON.parse(localStorage.getItem('sh-rating') || '{"r": 1200, "n": 0}');
 let st = null;
-const DECODERS = [['greedy_ok', 'Greedy'], ['mwpm_ok', 'MWPM'], ['wmwpm_ok', 'Noise-aware MWPM'], ['corr_ok', 'Correlated MWPM (ours)'], ['ml_ok', 'Best possible']];
+const DECODERS = [['greedy_ok', 'Greedy'], ['mwpm_ok', 'MWPM'], ['wmwpm_ok', 'Noise-aware MWPM'], ['corr_ok', 'Correlated MWPM (ours)'], ['ml_ok', 'Optimal on average']];
 
 // ---------------------------------------------------------------- levels
 function renderLevels() {
@@ -590,7 +593,7 @@ function applyFix() {
   const P = st.P;
   dec.textContent = P.mwpm_ok ? 'MWPM saved this one.'
     : P.wmwpm_ok ? 'MWPM took the shortest path through reliable qubits. The noise-aware decoder knew the dashed qubits fail ten times as often, so it chose the longer but likelier path and saved it.'
-    : P.ml_ok ? 'The decoder fell into a trap here: it fixed the X and Z parts separately and missed that Y errors explain both at once. The most likely explanation would have saved it.'
+    : P.ml_ok && P.cat === 'Decoder trap' ? 'The decoder fell into a trap here: it fixed the X and Z parts separately and missed that Y errors explain both at once. The most likely explanation would have saved it.'
     : P.ml_ok === false ? 'The decoder failed too, and so would a perfect one: the most likely explanation was simply wrong this time.'
     : 'The decoder failed this one too.';
   const tbl = document.createElement('table'); tbl.className = 'arena';
@@ -886,6 +889,7 @@ function memApply() {
 
 function memOver(msg) {
   memStop();
+  $('#memtime').style.width = '0%'; $('#memtime-t').textContent = 'Memory lost.';
   st.phase = 'reveal';
   const d = st.L.d, best = Math.max(survBest[d] || 0, st.cycles), rec = st.cycles > (survBest[d] || 0);
   survBest[d] = best; localStorage.setItem('sh-surv', JSON.stringify(survBest));

@@ -52,6 +52,19 @@ def table_dep(code, p):
     return F.reshape(4, 1 << (mz + mx)).T  # [syndrome, class] with class = bX + 2*bZ
 
 
+def min_weight_logical(H, L):
+    """Code distance for one Pauli type, by the same recursion in the (min, +) semiring:
+    G_i(u) = min(G_{i-1}(u), G_{i-1}(u xor v_i) + 1). Returns the weight of the lightest operator with
+    zero syndrome under H that flips the logical L, i.e. the lightest undetectable logical error."""
+    m, n = H.shape
+    nb = m + 1
+    G = np.full((2,) * nb, 255, np.uint8); G[(0,) * nb] = 0
+    for i in range(n):
+        mask = _col_mask(H, i) | (int(L[i]) << m)
+        G = np.minimum(G, np.minimum(_flip(G, mask, nb), 254) + 1)
+    return int(G.reshape(2, 1 << m)[1, 0])
+
+
 def syndrome_bits(s):
     """Rows of 0/1 syndromes -> integer index, bit j = s[j]."""
     s = np.atleast_2d(s)

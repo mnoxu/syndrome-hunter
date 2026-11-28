@@ -121,7 +121,7 @@ Below threshold the code does its job. At p = 0.2%, logical errors fall from 0.1
 | **Circuit-level DEM** (`qec/dem.py`) | Traces every Aer fault through the Qiskit circuit | No silent logical faults, no hyperedges |
 | **Puzzle classifier and adaptive pick** (`scripts/make_levels.py`, game) | Category (warm-up, easy, medium, hard, coin flip, decoder trap) and difficulty from the best decoder's error rate on that syndrome; Elo-style rating that moves on decision quality, not luck | Coin flips (equal classes) are never labelled traps |
 
-**Exact results (no sampling).**
+**Exact results (no sampling).** Scope: exact for the game's noise model, i.e. perfect syndrome measurements and independent Pauli errors on data qubits. CNOT faults, hook errors and measurement errors are not in these tables; they are covered by the sampled circuit-level experiments (DEM decoder, threshold sweep, device study).
 
 | Setting | MWPM | Correlated MWPM (ours) | Optimum |
 |---|---|---|---|
@@ -138,6 +138,29 @@ Below threshold the code does its job. At p = 0.2%, logical errors fall from 0.1
 **Cosmic rays create an error floor.** With 1% bit-flips, the logical error rate falls from 1.6×10⁻³ (d=3) to 5×10⁻⁶ (d=9). Add a burst in 1% of cycles and the picture changes. 5×5 bursts leave d=9 at 2.9×10⁻⁴, about 60 times worse. Whole-chip events pin every distance at about 5×10⁻³ (the burst rate times one half). Beyond a point, more distance buys nothing; the fix has to be physical (shielding, gap engineering) or architectural.
 
 **Statistics.** Threshold points carry binomial 95% intervals (shown in the chart tooltips). The crossing we report is a **finite-size crossing** of the d=3 and d=7 curves, not an asymptotic threshold. Human results are shown separately from Monte Carlo curves, because a few dozen puzzles cannot match 6,000 to 50,000 shots.
+
+## Verification
+
+`python -m tests.test_qec` (about 30 s) and the module self-tests check:
+
+| Check | What is verified |
+|---|---|
+| Stabilizer commutation | Every X-check commutes with every Z-check (Hx·Hzᵀ = 0) |
+| Logical commutation | Logical X and Z commute with all stabilizers |
+| Logical anticommutation | Logical X and Z anticommute |
+| GF(2) rank | n − rank(Hx) − rank(Hz) = 1 for d = 3, 5, 7: exactly one logical qubit |
+| Code distance | Lightest undetectable logical X and Z have weight exactly d for d = 3, 5, 7 (min-plus DP over the syndrome space) |
+| Single-qubit errors | All X, Y, Z single errors corrected at d = 3, 5 (MWPM, greedy, correlated MWPM) |
+| Two-qubit errors | All 2,700 weight-2 Pauli errors corrected at d = 5 (MWPM and correlated MWPM) |
+| Stabilizer invariance | Adding any stabilizer leaves the syndrome and the logical class unchanged |
+| Qiskit consistency | Pauli errors injected into the Qiskit circuit, syndromes measured on Aer ancillas, equal to H·e mod 2 at d = 3, 5, 7 |
+| Circuit behaviour | Noiseless memory circuit gives stable syndromes; every single circuit fault is detectable and flips at most two detectors |
+| DP normalisation | Syndrome-space tables sum to 1 |
+| DP consistency | d = 3 tables equal brute force over all 2⁹ bit-flip patterns and all 4⁹ = 262,144 Paulis |
+| Posterior and marginals | Equal to brute force over all 4⁹ Paulis |
+| Matching | Our bitmask-DP matching finds the same optimal weight as PyMatching on 1,200 syndromes |
+
+We also play-tested the whole game with a bot that only sees what a player sees (which tiles are lit) and only acts through real mouse clicks and key presses: all eight levels to the end, the hint, extra readings, confidence, Quantum Memory for 60 cycles, keyboard play, and a 390 px phone layout, with no script errors.
 
 ## Related work and what is new here
 
