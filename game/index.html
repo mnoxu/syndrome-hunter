@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Syndrome Hunter: a surface code decoding game</title>
+<meta name="description" content="Play the decoder of a quantum error-correcting surface code. Every syndrome was measured with Qiskit on the Aer simulator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&display=swap" rel="stylesheet">
+<style>
+:root{
+  color-scheme: light;
+  --bg:#EDF0F4; --card:#FFFFFF; --ink:#1B2333; --ink-2:#4A5568; --line:#C9D1DC; --muted:#E3E7ED;
+  --amber:#E3A03A; --amber-pale:#F8EAD2; --cobalt:#2E6FD1; --cobalt-pale:#DAE6F8;
+  --err:#C2255C; --ok:#24875D;
+  --display:'Bricolage Grotesque', 'Segoe UI', system-ui, sans-serif;
+  --body:'Atkinson Hyperlegible', 'Segoe UI', system-ui, sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 var(--body)}
+a{color:var(--cobalt)}
+:focus-visible{outline:3px solid var(--cobalt);outline-offset:3px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+
+/* header */
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 32px;padding-top:32px;padding-bottom:20px}
+h1{font-family:var(--display);font-weight:800;font-size:clamp(2.2rem,5vw,3.6rem);line-height:.95;letter-spacing:-.025em;margin:0}
+.lede{margin:10px 0 0;color:var(--ink-2);max-width:52ch}
+.top nav{display:flex;gap:20px;font-weight:700}
+.top nav a{color:var(--ink);text-decoration:none;border-bottom:2px solid transparent}
+.top nav a:hover{border-color:var(--ink)}
+
+/* level picker */
+.levels{display:flex;gap:8px;flex-wrap:wrap;list-style:none;margin:0;padding:0 0 18px}
+.levels button{font:inherit;cursor:pointer;display:flex;align-items:baseline;gap:8px;border:2px solid var(--line);
+  background:transparent;color:var(--ink);border-radius:999px;padding:6px 16px 6px 12px}
+.levels button b{font-family:var(--display);font-size:1.15rem}
+.levels button[aria-current="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.levels button:hover:not([aria-current="true"]){border-color:var(--ink)}
+
+/* stage */
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:32px;align-items:start}
+@media (max-width:880px){.stage{grid-template-columns:1fr}}
+.board-card{background:var(--card);border-radius:24px;padding:12px;box-shadow:0 1px 0 var(--line)}
+#board{display:block;width:100%;max-height:min(70vh,640px);margin:0 auto;touch-action:manipulation}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.88rem;color:var(--ink-2);margin:12px 4px 0;padding:0;list-style:none}
+.legend li{display:flex;align-items:center;gap:6px}
+.legend svg{flex:none}
+
+/* board marks */
+.stab{stroke:#fff;stroke-width:3;transition:fill .18s}
+.stab.X{fill:var(--amber-pale)} .stab.Z{fill:var(--cobalt-pale)}
+.stab.off{fill:var(--muted)}
+.stab.X.lit{fill:var(--amber)} .stab.Z.lit{fill:var(--cobalt)}
+.stab.X.unsure{fill:url(#hatchX)} .stab.Z.unsure{fill:url(#hatchZ)}
+.beacon{fill:var(--ink);opacity:0;transition:opacity .18s}
+.lit + .beacon{opacity:1}
+.unsure + .beacon{opacity:1;fill:#fff;stroke:var(--ink);stroke-width:3}
+.pip{stroke:var(--ink);stroke-width:2}
+.pip.on{fill:var(--ink)} .pip.offp{fill:#fff}
+.qubit{cursor:pointer}
+.qubit .hit{fill:transparent}
+.qubit .body{fill:#fff;stroke:var(--ink);stroke-width:3;transition:fill .12s}
+.qubit:hover .body{fill:var(--muted)}
+.qubit.flip .body{fill:var(--ink)}
+.qubit text{font:700 22px var(--body);fill:#fff;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+.qubit:focus{outline:none}
+.qubit:focus-visible .body{stroke:var(--cobalt);stroke-width:6}
+.err-ring{fill:none;stroke:var(--err);stroke-width:5;opacity:0}
+.qubit .err-tag{font:700 22px var(--body);fill:var(--err);opacity:0}
+.dec-ring{fill:none;stroke:var(--ok);stroke-width:3;stroke-dasharray:7 6;opacity:0}
+.reveal .err-ring.on,.reveal .err-tag.on{opacity:1}
+.reveal.show-dec .dec-ring.on{opacity:1}
+.reveal .qubit{cursor:default}
+@keyframes flash{0%{opacity:.25}100%{opacity:1}}
+.arrive .stab.lit{animation:flash .5s ease-out both;animation-delay:calc(var(--i) * 40ms)}
+@media (prefers-reduced-motion:reduce){.arrive .stab.lit{animation:none}*{transition:none!important}html{scroll-behavior:auto}}
+
+/* panel */
+.panel h2{font-family:var(--display);font-weight:800;font-size:2rem;line-height:1.05;margin:4px 0 8px;letter-spacing:-.015em}
+.panel .lvl{color:var(--ink-2);margin:0;font-weight:700}
+.panel p{margin:0 0 16px}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:999px;overflow:hidden;margin-bottom:16px}
+.seg button{font:inherit;font-weight:700;border:0;background:transparent;color:var(--ink);padding:6px 16px;cursor:pointer}
+.seg button[aria-checked="true"]{background:var(--ink);color:#fff}
+.field-label{display:block;font-weight:700;margin-bottom:6px}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 16px}
+.btn{font:inherit;font-weight:700;cursor:pointer;border-radius:12px;padding:11px 20px;border:2px solid var(--ink);background:transparent;color:var(--ink)}
+.btn.primary{background:var(--ink);color:#fff}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn:hover:not(:disabled){transform:translateY(-1px)}
+#readbox{margin-bottom:16px}
+#readbox p{margin:0 0 8px}
+#result:empty{display:none}
+#result{border-left:5px solid var(--line);padding:4px 0 4px 14px;margin:0 0 18px;min-height:3em}
+#result.win{border-color:var(--ok)} #result.lose{border-color:var(--err)}
+#result strong{font-family:var(--display);font-size:1.3rem;display:block}
+#result p{margin:4px 0 0}
+.tally{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0;padding-top:14px;border-top:2px solid var(--line)}
+.tally dt{color:var(--ink-2)} .tally dd{margin:0;font-weight:700;font-variant-numeric:tabular-nums}
+.check{display:flex;gap:8px;align-items:center;font-size:.95rem;margin:-6px 0 16px}
+
+/* prose sections */
+section.prose{padding:64px 0 8px}
+section.prose h2{font-family:var(--display);font-weight:800;font-size:clamp(1.8rem,3.4vw,2.6rem);letter-spacing:-.02em;line-height:1.05;margin:0 0 16px;max-width:24ch}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
+@media (max-width:880px){.cols{grid-template-columns:1fr}}
+.cols h3{font-family:var(--display);font-size:1.25rem;margin:0 0 6px}
+.cols p,.prose > .wrap > p{max-width:66ch;margin:0 0 14px}
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:20px}
+@media (max-width:980px){.charts{grid-template-columns:1fr}}
+figure.chart{margin:0;background:var(--card);border-radius:20px;padding:20px 20px 14px;position:relative}
+figure.chart h3{font-family:var(--display);font-size:1.2rem;margin:0 0 2px}
+figure.chart .sub{color:var(--ink-2);font-size:.92rem;margin:0 0 10px}
+.chart-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:.88rem;color:var(--ink-2);margin:0 0 6px;padding:0;list-style:none}
+.chart-legend li{display:flex;align-items:center;gap:6px}
+.chart > svg{width:100%;height:auto;display:block}
+.chart .grid{stroke:#E6EAF0;stroke-width:1}
+.chart .axis-t{font:13px var(--body);fill:var(--ink-2)}
+.chart .lbl{font:700 13px var(--body);fill:var(--ink)}
+.chart .ann{font:13px var(--body);fill:var(--ink)}
+.chart .hair{stroke:var(--ink);stroke-width:1;opacity:0}
+.tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:.85rem;box-shadow:0 4px 14px rgba(27,35,51,.12);opacity:0;min-width:150px}
+.tip .h{color:var(--ink-2);margin-bottom:4px}
+.tip .row{display:flex;align-items:center;gap:8px}
+.tip .row b{font-variant-numeric:tabular-nums;min-width:4.5em}
+.tip .row span{color:var(--ink-2)}
+details{margin-top:10px;font-size:.9rem}
+details summary{cursor:pointer;color:var(--ink-2)}
+table{border-collapse:collapse;margin-top:8px;font-variant-numeric:tabular-nums;font-size:.9rem}
+th,td{padding:4px 12px 4px 0;text-align:left;border-bottom:1px solid var(--muted)}
+th{color:var(--ink-2);font-weight:700}
+#vs-table{margin-top:4px}
+footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
+</style>
+</head>
+<body>
+<header class="wrap top">
+  <div>
+    <h1>Syndrome Hunter</h1>
+    <p class="lede">Noise flips qubits you can’t see. The checks around them light up. Work out which qubits to flip back before the errors join into a chain that destroys the logical qubit.</p>
+  </div>
+  <nav aria-label="Sections"><a href="#play">Play</a><a href="#how">How it works</a><a href="#science">The threshold</a></nav>
+</header>
+
+<main>
+<div class="wrap" id="play">
+  <ol class="levels" id="levels" aria-label="Levels"></ol>
+  <div class="stage">
+    <div>
+      <div class="board-card"><svg id="board" role="group" aria-label="Surface code lattice"></svg></div>
+      <ul class="legend" aria-label="Legend">
+        <li><svg width="18" height="18"><rect width="18" height="18" rx="3" fill="#E3A03A"/></svg>X-check: lights up on Z or Y errors</li>
+        <li><svg width="18" height="18"><rect width="18" height="18" rx="3" fill="#2E6FD1"/></svg>Z-check: lights up on X or Y errors</li>
+        <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="#1B2333"/></svg>Your flip</li>
+        <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="none" stroke="#C2255C" stroke-width="3"/></svg>Actual error</li>
+        <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="none" stroke="#24875D" stroke-width="2" stroke-dasharray="3 3"/></svg>Decoder’s fix</li>
+      </ul>
+    </div>
+    <aside class="panel" aria-label="Controls">
+      <p class="lvl" id="lvl-num"></p>
+      <h2 id="lvl-name"></h2>
+      <p id="lvl-blurb"></p>
+      <div id="tools">
+        <span class="field-label" id="tool-label">Flip type <small>(keys X and Z)</small></span>
+        <div class="seg" role="radiogroup" aria-labelledby="tool-label">
+          <button role="radio" data-tool="X">X bit-flip</button><button role="radio" data-tool="Z">Z phase-flip</button>
+        </div>
+      </div>
+      <div id="readbox">
+        <p id="read-text"></p>
+        <button class="btn" id="remeasure">Measure again (−20)</button>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="apply">Apply fix</button>
+        <button class="btn" id="clear">Clear flips</button>
+      </div>
+      <div id="result" aria-live="polite"></div>
+      <label class="check" id="dec-toggle" hidden><input type="checkbox" id="show-dec" checked> Show the decoder’s fix</label>
+      <dl class="tally">
+        <dt>Puzzle</dt><dd id="t-puzzle"></dd>
+        <dt>Score</dt><dd id="t-score"></dd>
+        <dt>Saved by you</dt><dd id="t-you"></dd>
+        <dt>Saved by the decoder</dt><dd id="t-dec"></dd>
+      </dl>
+    </aside>
+  </div>
+</div>
+
+<section class="prose" id="how">
+  <div class="wrap">
+    <h2>You are the decoder</h2>
+    <div class="cols">
+      <div>
+        <h3>What you see</h3>
+        <p>Each white dot is a data qubit. You never look at them directly, because measuring them would destroy the stored state. Instead, every tile measures the parity of the qubits on its corners. A lit tile means an odd number of its qubits were hit.</p>
+      </div>
+      <div>
+        <h3>What you do</h3>
+        <p>Click qubits to flip them back. Each flip toggles the tiles around it, so the lights update as you work. When no tiles are lit, press Apply fix. Blue Z-checks catch X errors, amber X-checks catch Z errors, and a Y error lights both.</p>
+      </div>
+      <div>
+        <h3>How you lose</h3>
+        <p>Clearing the lights isn’t always enough. If the noise and your flips together form a chain from one edge to the opposite edge, every check is happy but the logical qubit has flipped. Bit-flip chains run top to bottom; phase-flip chains run left to right.</p>
+      </div>
+    </div>
+    <p style="margin-top:18px">You play against minimum-weight perfect matching (MWPM, via PyMatching), the standard surface code decoder. It assumes errors are rare, so it always picks the fewest flips that clear the lights. You can beat it when the noise is heavy enough that a longer explanation becomes more likely. Every syndrome in this game was measured by a Qiskit stabilizer-measurement circuit on the Aer simulator: the code is projected into its code space, the error is applied, and the checks are measured again on fresh ancilla qubits. In Lying Lights, those ancillas also have readout errors.</p>
+  </div>
+</section>
+
+<section class="prose" id="science">
+  <div class="wrap">
+    <h2>Why a bigger code only helps below the threshold</h2>
+    <p>A distance-<i>d</i> code survives any (<i>d</i>−1)/2 errors, but it also has more qubits that can fail. When noise is low, the extra protection wins and logical errors fall steeply with <i>d</i>. Above a critical noise rate the extra qubits lose, and bigger codes do worse. The point where the curves cross is the threshold. These curves come from the same Qiskit circuits that generated the game.</p>
+    <div class="charts">
+      <figure class="chart" id="chart-cl"></figure>
+      <figure class="chart" id="chart-cc"></figure>
+    </div>
+    <h2 style="margin-top:56px;font-size:1.8rem">You against the decoder</h2>
+    <p id="vs-empty">Finish a level and your results will appear here, next to the decoder’s results on the same puzzles.</p>
+    <table id="vs-table" hidden>
+      <thead><tr><th>Level</th><th>Puzzles played</th><th>You saved</th><th>Decoder saved</th><th>Best score</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+</main>
+<footer class="wrap">Built for Qiskit Fall Fest 2026 with Qiskit, Qiskit Aer and PyMatching. Rotated surface code, MWPM decoding.</footer>
+
+<script src="levels.js"></script>
+<script src="threshold.js"></script>
+<script>
+'use strict';
+const LEVELS = window.LEVELS.levels;
+const S = 100, PAD = 80, NS = 'http://www.w3.org/2000/svg';
+const ROUND = 10;
+const $ = s => document.querySelector(s);
+const svgEl = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+const bitsOf = s => Array.from(s, Number);
+const xor = (s, arr) => s.q.reduce((a, q) => a ^ arr[q], 0);
+const stats = JSON.parse(localStorage.getItem('sh-stats') || '{}');
+let st = null;
+
+// ---------------------------------------------------------------- levels
+function renderLevels() {
+  const ol = $('#levels'); ol.textContent = '';
+  for (const L of LEVELS) {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    const num = document.createElement('b'); num.textContent = L.id;
+    b.append(num, document.createTextNode(L.name));
+    b.setAttribute('aria-current', String(st && st.L.id === L.id));
+    b.onclick = () => startLevel(L.id);
+    li.appendChild(b); ol.appendChild(li);
+  }
+}
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+function startLevel(id) {
+  const L = LEVELS[id - 1];
+  st = { L, order: shuffle([...L.puzzles.keys()]).slice(0, ROUND), k: 0, score: 0, you: 0, dec: 0,
+         tool: 'X', xOnly: L.noise === 'X' };
+  renderLevels();
+  $('#lvl-num').textContent = `Level ${L.id} of ${LEVELS.length}, distance ${L.d}`;
+  $('#lvl-name').textContent = L.name;
+  $('#lvl-blurb').textContent = L.blurb;
+  $('#tools').hidden = st.xOnly;
+  buildBoard();
+  loadPuzzle();
+}
+
+// ---------------------------------------------------------------- board
+function stabShape(s, d) {
+  const [i, j] = s.pos, r = S / 2;
+  const x = c => PAD + c * S, y = rr => PAD + rr * S;
+  if (i > 0 && i < d && j > 0 && j < d) return ['rect', { x: x(j - 1), y: y(i - 1), width: S, height: S }, [x(j - 0.5), y(i - 0.5)]];
+  if (i === 0) return ['path', { d: `M${x(j - 1)} ${y(0)} A${r} ${r} 0 0 1 ${x(j)} ${y(0)}Z` }, [x(j - 0.5), y(0) - r * 0.45]];
+  if (i === d) return ['path', { d: `M${x(j)} ${y(d - 1)} A${r} ${r} 0 0 1 ${x(j - 1)} ${y(d - 1)}Z` }, [x(j - 0.5), y(d - 1) + r * 0.45]];
+  if (j === 0) return ['path', { d: `M${x(0)} ${y(i)} A${r} ${r} 0 0 1 ${x(0)} ${y(i - 1)}Z` }, [x(0) - r * 0.45, y(i - 0.5)]];
+  return ['path', { d: `M${x(d - 1)} ${y(i - 1)} A${r} ${r} 0 0 1 ${x(d - 1)} ${y(i)}Z` }, [x(d - 1) + r * 0.45, y(i - 0.5)]];
+}
+
+function buildBoard() {
+  const { L } = st, d = L.d, size = 2 * PAD + (d - 1) * S;
+  const svg = $('#board'); svg.textContent = '';
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  const defs = svgEl('defs', {}, svg);
+  for (const [id, c] of [['hatchX', '#E3A03A'], ['hatchZ', '#2E6FD1']]) {
+    const p = svgEl('pattern', { id, width: 12, height: 12, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' }, defs);
+    svgEl('rect', { width: 12, height: 12, fill: '#fff' }, p);
+    svgEl('rect', { width: 6, height: 12, fill: c }, p);
+  }
+  // lattice lines
+  const lines = svgEl('g', { stroke: '#C9D1DC', 'stroke-width': 2 }, svg);
+  for (let k = 0; k < d; k++) {
+    svgEl('line', { x1: PAD, y1: PAD + k * S, x2: PAD + (d - 1) * S, y2: PAD + k * S }, lines);
+    svgEl('line', { x1: PAD + k * S, y1: PAD, x2: PAD + k * S, y2: PAD + (d - 1) * S }, lines);
+  }
+  st.stabEls = L.stabs.map((s, k) => {
+    const [tag, attrs, c] = stabShape(s, d);
+    const hidden = st.xOnly && s.type === 'X';
+    const el = svgEl(tag, { ...attrs, class: `stab ${s.type}${hidden ? ' off' : ''}`, style: `--i:${k}` }, svg);
+    const t = document.createElementNS(NS, 'title');
+    t.textContent = hidden ? 'X-check (inactive in this level)' : `${s.type}-check`;
+    el.appendChild(t);
+    const beacon = svgEl('circle', { cx: c[0], cy: c[1], r: 8, class: 'beacon' }, svg);
+    const pips = svgEl('g', {}, svg);
+    return { el, beacon, pips, c, hidden };
+  });
+  st.qEls = L.data.map(([r, c], q) => {
+    const cx = PAD + c * S, cy = PAD + r * S;
+    const g = svgEl('g', { class: 'qubit', tabindex: 0, role: 'button', 'aria-label': `Qubit row ${r + 1}, column ${c + 1}` }, svg);
+    svgEl('circle', { cx, cy, r: 40, class: 'hit' }, g);
+    const dec = svgEl('circle', { cx, cy, r: 36, class: 'dec-ring' }, g);
+    const err = svgEl('circle', { cx, cy, r: 29, class: 'err-ring' }, g);
+    svgEl('circle', { cx, cy, r: 21, class: 'body' }, g);
+    const txt = svgEl('text', { x: cx, y: cy + 1 }, g);
+    const tag = svgEl('text', { x: cx + 40, y: cy - 38, class: 'err-tag' }, g);
+    g.addEventListener('click', () => toggle(q, st.tool));
+    g.addEventListener('keydown', e => {
+      const k = e.key.toLowerCase();
+      if (k === 'enter' || k === ' ') { e.preventDefault(); toggle(q, st.tool); }
+      else if (k === 'x' || (k === 'z' && !st.xOnly)) { e.preventDefault(); toggle(q, k.toUpperCase()); }
+    });
+    return { g, txt, err, dec, tag };
+  });
+}
+
+function toggle(q, kind) {
+  if (st.phase !== 'play') return;
+  (kind === 'X' ? st.cx : st.cz)[q] ^= 1;
+  update();
+}
+
+// ---------------------------------------------------------------- puzzle flow
+function loadPuzzle() {
+  const { L } = st, P = L.puzzles[st.order[st.k]], n = L.data.length;
+  Object.assign(st, { P, phase: 'play', shown: 1, t0: performance.now(),
+    cx: new Array(n).fill(0), cz: new Array(n).fill(0),
+    ex: bitsOf(P.ex), ez: bitsOf(P.ez), mx: bitsOf(P.mx), mz: bitsOf(P.mz),
+    reads: P.readings.map(bitsOf) });
+  $('#board').classList.remove('reveal', 'show-dec');
+  $('#result').className = ''; $('#result').textContent = '';
+  $('#dec-toggle').hidden = true;
+  $('#apply').textContent = 'Apply fix';
+  $('#clear').disabled = false;
+  $('#readbox').hidden = L.readings < 2;
+  update();
+  const b = $('#board'); b.classList.remove('arrive'); void b.getBBox(); b.classList.add('arrive');
+}
+
+function update() {
+  const { L } = st, reveal = st.phase !== 'play';
+  const rx = st.ex.map((v, i) => v ^ st.cx[i]), rz = st.ez.map((v, i) => v ^ st.cz[i]);
+  L.stabs.forEach((s, k) => {
+    const E = st.stabEls[k];
+    if (E.hidden) return;
+    const corr = xor(s, s.type === 'Z' ? st.cx : st.cz);
+    let lit, unsure = false;
+    E.pips.textContent = '';
+    if (reveal) {                       // after applying: show what really remains
+      lit = xor(s, s.type === 'Z' ? rx : rz) === 1;
+    } else {
+      const votes = st.reads.slice(0, st.shown).map(r => r[k] ^ corr);
+      const on = votes.reduce((a, b) => a + b, 0);
+      lit = on * 2 > votes.length; unsure = on * 2 === votes.length;
+      if (L.readings > 1) votes.forEach((v, i) => svgEl('circle', {
+        cx: E.c[0] + (i - (votes.length - 1) / 2) * 13, cy: E.c[1] + 22, r: 4.5, class: `pip ${v ? 'on' : 'offp'}` }, E.pips));
+    }
+    E.el.classList.toggle('lit', lit && !unsure);
+    E.el.classList.toggle('unsure', unsure);
+  });
+  st.qEls.forEach((Q, q) => {
+    const a = st.cx[q], b = st.cz[q];
+    Q.g.classList.toggle('flip', !!(a || b));
+    Q.txt.textContent = a && b ? 'Y' : a ? 'X' : b ? 'Z' : '';
+    const e = st.ex[q] && st.ez[q] ? 'Y' : st.ex[q] ? 'X' : st.ez[q] ? 'Z' : '';
+    Q.err.classList.toggle('on', !!e); Q.tag.classList.toggle('on', !!e); Q.tag.textContent = e;
+    Q.dec.classList.toggle('on', !!(st.mx[q] || st.mz[q]));
+    Q.g.setAttribute('aria-pressed', String(!!(a || b)));
+  });
+  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.tool === st.tool)));
+  $('#read-text').textContent = `Readings taken: ${st.shown} of ${L.readings}. Tiles show the majority; striped tiles are a tie.`;
+  $('#remeasure').disabled = reveal || st.shown >= L.readings;
+  $('#t-puzzle').textContent = `${Math.min(st.k + 1, ROUND)} of ${ROUND}`;
+  $('#t-score').textContent = st.score;
+  $('#t-you').textContent = `${st.you} of ${st.k + (reveal ? 1 : 0)}`;
+  $('#t-dec').textContent = `${st.dec} of ${st.k + (reveal ? 1 : 0)}`;
+}
+
+function applyFix() {
+  if (st.phase === 'reveal') return next();
+  if (st.phase === 'done') return startLevel(st.L.id);
+  const { L } = st;
+  const rx = st.ex.map((v, i) => v ^ st.cx[i]), rz = st.ez.map((v, i) => v ^ st.cz[i]);
+  const left = L.stabs.filter(s => xor(s, s.type === 'Z' ? rx : rz)).length;
+  const logX = L.zl.reduce((a, q) => a ^ rx[q], 0), logZ = L.xl.reduce((a, q) => a ^ rz[q], 0);
+  const ok = !left && !logX && !logZ;
+  const secs = (performance.now() - st.t0) / 1000;
+  const speed = ok ? Math.round(50 * Math.max(0, 1 - secs / 45)) : 0;
+  const cost = 20 * (st.shown - 1);
+  const pts = Math.max(0, (ok ? 100 + speed : 0) - cost);
+  st.score += pts; st.you += ok; st.dec += st.P.mwpm_ok;
+  st.phase = 'reveal';
+  const R = $('#result'); R.textContent = ''; R.className = ok ? 'win' : 'lose';
+  const head = document.createElement('strong');
+  const body = document.createElement('p');
+  if (ok) {
+    head.textContent = `Protected. +${pts}`;
+    body.textContent = `Your flips and the noise cancel out.${speed ? ` Speed bonus ${speed}.` : ''}${cost ? ` Extra readings cost ${cost}.` : ''}`;
+  } else if (left) {
+    head.textContent = 'Errors left behind';
+    body.textContent = `${left} check${left > 1 ? 's were' : ' was'} still firing on the real state. ` +
+      (L.readings > 1 ? 'A noisy reading may have hidden it.' : 'Every lit check needs a flip next to it.');
+  } else {
+    head.textContent = `Logical ${logX && logZ ? 'Y' : logX ? 'X' : 'Z'} error`;
+    body.textContent = `The lights went out, but your flips and the noise formed a chain from edge to edge. The checks can’t see it, and the stored qubit has flipped.`;
+  }
+  const dec = document.createElement('p');
+  dec.textContent = st.P.mwpm_ok ? 'The decoder saved this one.' : 'The decoder failed this one too.';
+  R.append(head, body, dec);
+  $('#board').classList.add('reveal');
+  $('#board').classList.toggle('show-dec', $('#show-dec').checked);
+  $('#dec-toggle').hidden = false;
+  $('#clear').disabled = true;
+  $('#apply').textContent = st.k + 1 < ROUND ? 'Next puzzle' : 'See results';
+  update();
+}
+
+function next() {
+  st.k++;
+  if (st.k < ROUND) return loadPuzzle();
+  st.phase = 'done';
+  const id = st.L.id, s = stats[id] || { played: 0, you: 0, dec: 0, best: 0 };
+  s.played += ROUND; s.you += st.you; s.dec += st.dec; s.best = Math.max(s.best, st.score);
+  stats[id] = s; localStorage.setItem('sh-stats', JSON.stringify(stats));
+  const R = $('#result'); R.textContent = ''; R.className = st.you >= st.dec ? 'win' : 'lose';
+  const head = document.createElement('strong');
+  head.textContent = st.you > st.dec ? 'You beat the decoder' : st.you === st.dec ? 'You matched the decoder' : 'The decoder wins this round';
+  const p = document.createElement('p');
+  p.textContent = `You saved ${st.you} of ${ROUND}, the decoder saved ${st.dec} of ${ROUND}. Final score ${st.score}.`;
+  R.append(head, p);
+  $('#apply').textContent = 'Play this level again';
+  $('#dec-toggle').hidden = true;
+  if (id < LEVELS.length) {
+    const nb = document.createElement('button'); nb.className = 'btn'; nb.style.marginTop = '10px';
+    nb.textContent = `Go to level ${id + 1}`; nb.onclick = () => startLevel(id + 1);
+    R.appendChild(nb);
+  }
+  renderVs();
+}
+
+$('#apply').onclick = applyFix;
+$('#clear').onclick = () => { if (st.phase !== 'play') return; st.cx.fill(0); st.cz.fill(0); update(); };
+$('#remeasure').onclick = () => { if (st.shown < st.L.readings) { st.shown++; update(); } };
+$('#show-dec').onchange = e => $('#board').classList.toggle('show-dec', e.target.checked);
+document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { st.tool = b.dataset.tool; update(); });
+document.addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('.qubit, input, button')) return;
+  const k = e.key.toLowerCase();
+  if ((k === 'x' || k === 'z') && !st.xOnly) { st.tool = k.toUpperCase(); update(); }
+});
+
+function renderVs() {
+  const tb = $('#vs-table tbody'); tb.textContent = '';
+  let any = false;
+  for (const L of LEVELS) {
+    const s = stats[L.id]; if (!s) continue; any = true;
+    const tr = document.createElement('tr');
+    for (const v of [`${L.id}. ${L.name}`, s.played, `${Math.round(100 * s.you / s.played)}%`, `${Math.round(100 * s.dec / s.played)}%`, s.best]) {
+      const td = document.createElement('td'); td.textContent = v; tr.appendChild(td);
+    }
+    tb.appendChild(tr);
+  }
+  $('#vs-table').hidden = !any; $('#vs-empty').hidden = any;
+}
+
+// ---------------------------------------------------------------- charts
+const RAMP = { 3: '#84b9f3', 5: '#338ced', 7: '#1b64be', 9: '#0e3d7e' };
+const RAMP3 = { 3: '#84b9f3', 5: '#257de0', 7: '#0f4a96' };
+const pct = v => v >= 0.1 ? `${(v * 100).toFixed(0)}%` : v >= 0.01 ? `${(v * 100).toFixed(1).replace(/\.0$/, '')}%` : `${+(v * 100).toPrecision(2)}%`;
+
+function crossing(a, b) {   // first p where series b stops beating a (log-log interpolation)
+  for (let i = 1; i < a.length; i++) {
+    const [p0, a0] = a[i - 1], [p1, a1] = a[i], b0 = b[i - 1][1], b1 = b[i][1];
+    if (a0 > 0 && b0 > 0 && b0 < a0 && b1 >= a1) {
+      const f0 = Math.log(b0 / a0), f1 = Math.log(b1 / a1), t = f0 / (f0 - f1);
+      return Math.exp(Math.log(p0) + t * (Math.log(p1) - Math.log(p0)));
+    }
+  }
+  return null;
+}
+
+function lineChart(fig, { title, sub, data, colors, xLabel, shots }) {
+  const ds = Object.keys(data).map(Number).sort((a, b) => a - b);
+  const series = ds.map(d => ({ name: `d = ${d}`, color: colors[d], pts: data[d] }));
+  const W = 620, H = 380, m = { l: 58, r: 54, t: 14, b: 50 };
+  const xs = series[0].pts.map(p => p[0]);
+  const ys = series.flatMap(s => s.pts.map(p => p[1]).filter(v => v > 0));
+  const ylo = 10 ** Math.floor(Math.log10(Math.min(...ys))), yhi = 10 ** Math.ceil(Math.log10(Math.max(...ys)));
+  const xlo = xs[0], xhi = xs[xs.length - 1];
+  const X = x => m.l + (Math.log(x / xlo) / Math.log(xhi / xlo)) * (W - m.l - m.r);
+  const Y = y => H - m.b - (Math.log(y / ylo) / Math.log(yhi / ylo)) * (H - m.t - m.b);
+
+  fig.textContent = '';
+  const h = document.createElement('h3'); h.textContent = title;
+  const p = document.createElement('p'); p.className = 'sub'; p.textContent = sub;
+  const lg = document.createElement('ul'); lg.className = 'chart-legend';
+  for (const s of series) {
+    const li = document.createElement('li');
+    li.innerHTML = `<svg width="22" height="10"><line x1="1" y1="5" x2="21" y2="5" stroke="${s.color}" stroke-width="2.5" stroke-linecap="round"/><circle cx="11" cy="5" r="3.5" fill="${s.color}"/></svg>`;
+    li.appendChild(document.createTextNode(s.name)); lg.appendChild(li);
+  }
+  fig.append(h, p, lg);
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${title}. Line chart on log axes; see the table below for values.` }, fig);
+
+  for (let e = Math.log10(ylo); e <= Math.log10(yhi) + 1e-9; e++) {
+    const v = 10 ** e;
+    svgEl('line', { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), class: 'grid' }, svg);
+    svgEl('text', { x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end', class: 'axis-t' }, svg).textContent = pct(v);
+  }
+  for (const x of xs) svgEl('text', { x: X(x), y: H - m.b + 20, 'text-anchor': 'middle', class: 'axis-t' }, svg).textContent = pct(x);
+  svgEl('text', { x: (m.l + W - m.r) / 2, y: H - 6, 'text-anchor': 'middle', class: 'axis-t' }, svg).textContent = xLabel;
+  svgEl('text', { x: 14, y: (m.t + H - m.b) / 2, 'text-anchor': 'middle', class: 'axis-t', transform: `rotate(-90 14 ${(m.t + H - m.b) / 2})` }, svg).textContent = 'Logical error rate';
+
+  const pth = crossing(series[0].pts, series[series.length - 1].pts);
+  if (pth) {
+    svgEl('line', { x1: X(pth), x2: X(pth), y1: m.t, y2: H - m.b, stroke: '#1B2333', 'stroke-dasharray': '4 4', 'stroke-width': 1 }, svg);
+    svgEl('text', { x: X(pth) - 6, y: m.t + 12, 'text-anchor': 'end', class: 'ann' }, svg).textContent = `threshold ≈ ${pct(pth)}`;
+  }
+  for (const s of series) {
+    const pts = s.pts.filter(q => q[1] > 0);
+    svgEl('polyline', { points: pts.map(q => `${X(q[0])},${Y(q[1])}`).join(' '), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+    for (const q of pts) svgEl('circle', { cx: X(q[0]), cy: Y(q[1]), r: 4, fill: s.color, stroke: '#fff', 'stroke-width': 2 }, svg);
+  }
+  // direct labels at the right end, nudged apart
+  const ends = series.map(s => { const q = s.pts[s.pts.length - 1]; return { s, y: Y(q[1]) }; }).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
+  for (const e of ends) svgEl('text', { x: X(xhi) + 9, y: e.y + 4, class: 'lbl' }, svg).textContent = e.s.name;
+
+  // hover / focus layer: crosshair snaps to nearest p, one tooltip lists every series
+  const hair = svgEl('line', { y1: m.t, y2: H - m.b, class: 'hair' }, svg);
+  const tip = document.createElement('div'); tip.className = 'tip'; fig.appendChild(tip);
+  const hit = svgEl('rect', { x: m.l - 10, y: m.t, width: W - m.l - m.r + 20, height: H - m.t - m.b, fill: 'transparent', tabindex: 0,
+    'aria-label': 'Chart values: use left and right arrow keys' }, svg);
+  let cur = -1;
+  const show = i => {
+    cur = i; const x = X(xs[i]);
+    hair.setAttribute('x1', x); hair.setAttribute('x2', x); hair.style.opacity = .5;
+    tip.textContent = '';
+    const hd = document.createElement('div'); hd.className = 'h'; hd.textContent = `Physical error ${pct(xs[i])}`; tip.appendChild(hd);
+    for (const s of [...series].reverse()) {
+      const row = document.createElement('div'); row.className = 'row';
+      row.innerHTML = `<svg width="14" height="4"><line x1="0" y1="2" x2="14" y2="2" stroke="${s.color}" stroke-width="3"/></svg>`;
+      const v = s.pts[i][1], b = document.createElement('b'); b.textContent = v > 0 ? pct(v) : `0 of ${shots}`;
+      const n = document.createElement('span'); n.textContent = s.name;
+      row.append(b, n); tip.appendChild(row);
+    }
+    const r = svg.getBoundingClientRect(), fr = fig.getBoundingClientRect(), px = r.left - fr.left + x * r.width / W;
+    tip.style.left = `${Math.min(px + 14, fr.width - 170)}px`; tip.style.top = `${r.top - fr.top + 20}px`; tip.style.opacity = 1;
+  };
+  const hide = () => { hair.style.opacity = 0; tip.style.opacity = 0; };
+  hit.addEventListener('pointermove', e => {
+    const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width;
+    let best = 0; xs.forEach((v, i) => { if (Math.abs(X(v) - x) < Math.abs(X(xs[best]) - x)) best = i; }); show(best);
+  });
+  hit.addEventListener('pointerleave', hide); hit.addEventListener('blur', hide);
+  hit.addEventListener('focus', () => show(Math.max(cur, 0)));
+  hit.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight') { e.preventDefault(); show(Math.min(cur + 1, xs.length - 1)); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); show(Math.max(cur - 1, 0)); }
+  });
+
+  const det = document.createElement('details');
+  const sm = document.createElement('summary'); sm.textContent = 'Show as table'; det.appendChild(sm);
+  const tbl = document.createElement('table');
+  const hr = tbl.insertRow(); for (const t of ['Physical error', ...series.map(s => s.name)]) { const th = document.createElement('th'); th.textContent = t; hr.appendChild(th); }
+  xs.forEach((x, i) => { const r = tbl.insertRow(); r.insertCell().textContent = pct(x); for (const s of series) r.insertCell().textContent = s.pts[i][1] > 0 ? pct(s.pts[i][1]) : '0'; });
+  det.appendChild(tbl); fig.appendChild(det);
+}
+
+if (window.THRESHOLD) {
+  const T = window.THRESHOLD;
+  lineChart($('#chart-cl'), { title: 'Full circuit noise', data: T.circuit_level, colors: RAMP3, shots: T.shots,
+    sub: `Every gate, idle step and measurement fails with probability p. Qiskit circuits on Aer, d rounds of checks, ${T.shots.toLocaleString()} shots per point.`,
+    xLabel: 'Physical error rate p per operation' });
+  lineChart($('#chart-cc'), { title: 'Perfect checks (the game’s setting)', data: T.code_capacity, colors: RAMP, shots: 50000,
+    sub: 'Only data qubits fail, checks are read perfectly, as in levels 1 to 4. 50,000 samples per point.',
+    xLabel: 'Bit-flip probability per qubit' });
+}
+
+renderVs();
+startLevel(1);
+</script>
+</body>
+</html>
