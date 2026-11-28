@@ -133,4 +133,81 @@ idx = syndrome_bits(np.concatenate([AX @ c.Hz.T % 2, AZ @ c.Hx.T % 2], 1))
 np.add.at(B, (idx, AX @ c.ZL % 2 + 2 * (AZ @ c.XL % 2)), w)
 assert np.allclose(T, B)
 print('DP: tables sum to 1; depolarizing table equals brute force over 262,144 Paulis')
+# 12. puzzle pool is unbiased given the syndrome: decoder wins match the posterior the game shows
+import json
+from pathlib import Path
+LV = json.loads(Path('game/levels.js').read_text()[len('window.LEVELS = '):-2])['levels']
+for L in LV:
+    P = [z for z in L['puzzles'] if 'post' in z]
+    if not P:
+        continue
+    for key, prob in (('mwpm_ok', lambda z: next(c[2] for c in z['post']['cls'] if c[:2] == [0, 0])),
+                      ('ml_ok', lambda z: z['qstar'])):
+        if key not in P[0]:
+            continue
+        q = np.array([prob(z) for z in P]); k = sum(z[key] for z in P)
+        zsc = (k - q.sum()) / np.sqrt((q * (1 - q)).sum())
+        assert abs(zsc) < 4, (L['name'], key, k, q.sum())
+print('puzzle pools: decoder wins agree with the posterior (|z| < 4) on every level with a posterior')
+
+# 13. trap selection looks at the syndrome only: under one trap syndrome the logical classes keep P(class | s)
+import scripts.make_levels as ml_
+from qec.ml import posterior
+lv3 = next(l for l in ml_.LEVELS if l['id'] == 3)
+c = SurfaceCode(3); D = ml_.Decoders(c, lv3)
+ml_.PER_LEVEL = 1200
+pool, nt = ml_.sample_pool(c, lv3, D, np.random.default_rng(3))
+traps = {}
+for ex, ez, p in pool:
+    s = c.syndrome(ex, ez)
+    if ml_.is_trap(c, lv3, D, s):
+        traps.setdefault(s.tobytes(), []).append((ex, ez))
+assert sum(map(len, traps.values())) == nt == 600
+key = max(traps, key=lambda k: len(traps[k]))
+s = np.frombuffer(key, np.uint8)
+cx, cz = mwpm_correct(c, s)
+cls, _ = posterior(c, 'DEP', lv3['p'], cx, cz)
+obs = {}
+for ex, ez in traps[key]:
+    k = (int((ex ^ cx) @ c.ZL % 2), int((ez ^ cz) @ c.XL % 2)); obs[k] = obs.get(k, 0) + 1
+n = len(traps[key])
+assert len(obs) >= 2, 'a trap syndrome must still let MWPM be right sometimes'
+for k, pr in cls.items():
+    assert abs(obs.get(k, 0) - n * pr) < 4 * np.sqrt(n * pr * (1 - pr)) + 1, (k, obs, n, cls)
+print(f'trap syndrome seen {n} times: logical classes {obs} vs posterior', {k: round(v, 3) for k, v in cls.items()})
+
+# 14. DEM: combination rules, and single faults traced by the Pauli frame == the same fault in Qiskit
+from qiskit.circuit import CircuitInstruction
+from qiskit.circuit.library import XGate, YGate, ZGate
+from qec.dem import combine_faults, fault_table, detectors
+e, _ = combine_faults([(0, (1, 2), False, .1), (0, (1, 2), False, .2)]); assert np.isclose(e[((1, 2), False)], .3)
+e, _ = combine_faults([(0, (1, 2), False, .1), (1, (1, 2), False, .2)]); assert np.isclose(e[((1, 2), False)], .26)
+c, R = SurfaceCode(3), 2
+qc = memory_circuit(c, R)
+faults, det, obs = fault_table(c, R, 0.01)
+gate = {(1, 0): XGate(), (1, 1): YGate(), (0, 1): ZGate()}
+pick = [i for i in rng.permutation(len(faults)) if faults[i][1] == 'pauli'][:40]
+sim = AerSimulator(method='stabilizer')
+for i in pick:
+    k, _, payload, _ = faults[i]
+    q2 = qc.copy()
+    for j, (q, x, z) in enumerate(payload):
+        if x or z:
+            q2.data.insert(k + 1 + j, CircuitInstruction(gate[(x, z)], [q2.qubits[q]]))
+    s = sim.run(q2, shots=1, memory=True).result().get_memory()[0]
+    rec = np.array([np.frombuffer(s.replace(' ', '')[::-1].encode(), np.uint8) - 48], bool)
+    d2, o2 = detectors(c, R, rec)
+    assert (d2[0] == det[i]).all() and o2[0] == obs[i], i
+print('DEM: 40 single Pauli faults injected in Qiskit flip exactly the detectors the Pauli frame predicts')
+
+# 15. cosmic rays: background and burst compose as Paulis (XOR), checked against the exact rate
+from scripts.cosmic import depolarize, burst_mask
+c, N, p = SurfaceCode(3), 60000, 0.5
+ex, ez = depolarize(rng.random((N, c.n)) < p)
+bx, bz = depolarize(burst_mask(c, N, 1.0, 1) & (rng.random((N, c.n)) < 0.5))
+centre = c.data.index((1, 1))
+ident = (~(ex ^ bx) & ~(ez ^ bz))[:, centre].mean()
+h = 0.5                                                   # centre qubit is inside every 3x3 patch
+assert abs(ident - ((1 - p) * (1 - h) + p * h / 3)) < 0.01, ident     # XOR rule; the OR rule gives 0.25
+print(f'cosmic: P(identity) on an overlapped qubit {ident:.3f}, Pauli composition predicts {(1 - p) * (1 - h) + p * h / 3:.3f}')
 print('all tests passed')

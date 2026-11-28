@@ -39,7 +39,38 @@ def detectors(code, rounds, rec):
     return np.concatenate(det, axis=1), obs
 
 
-def build_dem(code, rounds, p):
+def combine_faults(faults):
+    """[(location, detectors, logical flip, prob)] -> ({(detectors, flip): prob}, stats).
+
+    Outcomes of ONE noise location (e.g. the 15 Paulis of one CX channel) are mutually exclusive, so
+    outcomes with the same signature add: q = sum q_outcome. Different locations are independent, so
+    the same signature from several locations combines by parity: q = (1 - prod(1 - 2 q_j)) / 2.
+    ponytail: outcomes of one location with DIFFERENT signatures stay correlated (e.g. a Y = X and Z
+    edge together); a graph keeps them as independent edges. Exact joint modelling needs hyperedges.
+    """
+    at = defaultdict(float)
+    for loc, ds, o, q in faults:
+        at[(loc, tuple(ds), bool(o))] += q
+    stats = dict(silent=0, undetectable_logical=0, hyper=0, hyper_p=0.0, parallel=0, parallel_dropped_p=0.0)
+    edges = {}
+    for (loc, ds, o), q in at.items():
+        if not ds:
+            stats['undetectable_logical' if o else 'silent'] += 1
+            continue
+        if len(ds) > 2:                                 # a matching graph cannot hold a hyperedge
+            stats['hyper'] += 1; stats['hyper_p'] += q
+            continue
+        e = edges.get((ds, o), 0.0)
+        edges[(ds, o)] = e * (1 - q) + q * (1 - e)      # independent locations: parity combination
+    for (ds, o), q in edges.items():                    # same detectors, different logical effect
+        if o and (ds, False) in edges:
+            stats['parallel'] += 1; stats['parallel_dropped_p'] += min(q, edges[(ds, False)])
+    return edges, stats
+
+
+def fault_table(code, rounds, p):
+    """Every single Aer fault of the memory circuit -> (faults, detectors (F, nd), logical flips (F,)).
+    faults[i] = (op index, 'pauli' [(qubit, x, z), ...] | 'flip' clbit, payload, probability)."""
     qc = memory_circuit(code, rounds)
     ops = _ops(qc)
     faults = []                                         # (op index, kind, payload, prob)
@@ -72,18 +103,15 @@ def build_dem(code, rounds, p):
                 for q, x, z in payload:
                     X[i, q] ^= bool(x); Z[i, q] ^= bool(z)
     det, obs = detectors(code, rounds, R)
-    edges, stats = {}, dict(faults=F, silent=0, undetectable_logical=0, hyper=0)
-    for i in range(F):
-        ds = tuple(np.flatnonzero(det[i]))
-        if not ds:
-            stats['undetectable_logical' if obs[i] else 'silent'] += 1
-            continue
-        if len(ds) > 2:
-            stats['hyper'] += 1
-            continue
-        key = (ds, bool(obs[i]))
-        q0, q1 = edges.get(key, 0.0), faults[i][3]
-        edges[key] = q0 * (1 - q1) + q1 * (1 - q0)      # independent faults: XOR probability
+    return faults, det, obs
+
+
+def build_dem(code, rounds, p):
+    faults, det, obs = fault_table(code, rounds, p)
+    F = len(faults)
+    edges, stats = combine_faults([(f[0], tuple(int(x) for x in np.flatnonzero(det[i])), bool(obs[i]), f[3])
+                                   for i, f in enumerate(faults)])
+    stats['faults'] = F
     matching = pymatching.Matching()
     nd = det.shape[1]
     for (ds, o), q in edges.items():
@@ -96,6 +124,8 @@ def build_dem(code, rounds, p):
     matching.ensure_num_fault_ids(1)
     if matching.num_detectors < nd:                     # make sure every detector exists
         matching.add_boundary_edge(nd - 1, weight=50, merge_strategy='smallest-weight')
+    # ponytail: merge_strategy='smallest-weight' keeps only the likelier of two parallel edges with
+    # different logical effect; stats['parallel'] counts them and stats['parallel_dropped_p'] their loss.
     return matching, stats
 
 
@@ -118,4 +148,11 @@ if __name__ == '__main__':
         _, st = build_dem(SurfaceCode(d), d, 0.001)
         print(d, st)
         assert st['undetectable_logical'] == 0, 'a single fault must never flip the logical silently'
+    # combination rules: same location adds (exclusive outcomes), different locations XOR (independent)
+    e, _ = combine_faults([(0, (1, 2), False, .1), (0, (1, 2), False, .2)])
+    assert np.isclose(e[((1, 2), False)], .3)
+    e, _ = combine_faults([(0, (1, 2), False, .1), (1, (1, 2), False, .2)])
+    assert np.isclose(e[((1, 2), False)], .1 * .8 + .2 * .9)
+    e, st = combine_faults([(0, (1,), False, .1), (1, (1,), True, .05), (2, (1, 2, 3), False, .01), (3, (), False, .01)])
+    assert st['parallel'] == 1 and np.isclose(st['parallel_dropped_p'], .05) and st['hyper'] == 1 and st['silent'] == 1
     print('dem ok')

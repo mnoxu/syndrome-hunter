@@ -19,7 +19,7 @@ Each mechanic is the playable form of a current research question:
 | Mechanic | Research question it stands for |
 |---|---|
 | *What really happened?* panel, decision quality, regret | Degeneracy: many error chains give the same syndrome; the right object is the logical-class posterior |
-| Coin-flip puzzles | The information limit of a syndrome: sometimes no decoder can beat 50% |
+| Near-tie puzzles | The information limit of a syndrome: the best possible decoder is right only max P(class given lights) of the time, shown after each such puzzle |
 | Correlated MWPM in the arena | Correlated decoding: recovering what independent X/Z matching throws away |
 | Y Marks the Spot, decoder ladder | When does MWPM fall short of maximum likelihood, and why (correlated X/Z errors) |
 | Hot Qubits | Noise-aware decoding with calibration data |
@@ -70,24 +70,26 @@ The walkthrough for the presentation is [`notebooks/syndrome_hunter.ipynb`](note
 |---|---|---|---|---|
 | 1 | First Light | d=3 | bit-flips | syndromes, matching lit checks |
 | 2 | Phase Shift | d=3 | X and Z | X-checks vs Z-checks, Y = both |
-| 3 | Y Marks the Spot | d=3 | depolarizing | **decoder traps**: half the puzzles are ones MWPM loses and the most likely explanation wins |
+| 3 | Y Marks the Spot | d=3 | depolarizing | **decoder traps**: about half the puzzles are syndromes where the likeliest logical outcome differs from MWPM's (chosen from the syndrome only, so the hidden error still follows the noise model) |
 | 4 | Bigger Shield | d=5 | depolarizing 5% | why distance helps |
 | 5 | Edge of Threshold | d=5 | depolarizing 10% | long chains near threshold |
-| 6 | Hot Qubits | d=5 | bit-flips, 2% or 20% per qubit (calibration map) | **noise-aware decoding**: half the puzzles are ones uniform MWPM loses and MWPM weighted by log((1−p)/p) wins |
+| 6 | Hot Qubits | d=5 | bit-flips, 2% or 20% per qubit (calibration map) | **noise-aware decoding**: about half the puzzles are syndromes where uniform MWPM and MWPM weighted by log((1−p)/p) pick different logical outcomes |
 | 7 | Lying Lights | d=3 | bit-flips + 10% readout errors | repeated measurement, majority vote, speed vs certainty |
-| 8 | Find Your Threshold | d=3 | depolarizing 4→20% | 20 puzzles at rising noise; draws **your own logical-error curve** next to the decoders on the same puzzles |
+| 8 | Your Logical Error Curve | d=3 | depolarizing 4→20% | 20 puzzles at rising noise; draws **your own logical-error curve** next to the decoders on the same puzzles (one distance, so a response curve, not a threshold) |
+
+**How puzzles are sampled.** Errors are drawn from each level's noise model and accepted or rejected on the syndrome only: non-empty, and on levels 3 and 6 whether the decoders disagree on that syndrome. A syndrome-only filter leaves P(error | syndrome) unchanged, so the posterior the game shows is the real chance on the puzzles you meet; the test suite checks that decoder wins in every pool match it (|z| < 4). In Lying Lights the non-empty filter is on the true syndrome while you see noisy readings, so it shifts that level's prior; no posterior is shown there. Benchmarks (threshold, ML gap, exact tables, cosmic rays) use unfiltered samples, including empty syndromes and silent logical failures.
 
 ![Hot Qubits: uniform MWPM takes the short path through good qubits and loses; noise-aware MWPM saves it](docs/img/hot-qubits.png)
 
-**What really happened?** After each puzzle on levels 1, 2, 3, 6 and 8, the game lists the three likeliest error chains that produce exactly the lights you saw, with their posterior probabilities, and whether your fix survives each one. It also gives your **decision quality**: the probability, given only the lights, that your fix was right, next to MWPM's and the best possible, and your **Bayesian regret** (best minus yours). Each puzzle shows its category and its **logical entropy** after you play, and MWPM's pairing is drawn on the board. Puzzles are picked to match your rating, which moves with decision quality rather than with luck. Decision quality takes luck out of the human-vs-decoder comparison. You can also state your confidence before applying, and the game shows how well calibrated you are. All of this comes from `qec.ml.posterior`, which enumerates every consistent error and is checked against brute force over all 4⁹ Paulis.
+**What really happened?** After each puzzle on levels 1, 2, 3, 6 and 8, the game lists the three likeliest error chains that produce exactly the lights you saw, with their posterior probabilities, and whether your fix survives each one. It also gives your **decision quality**: the probability, given only the lights, that your fix was right, next to MWPM's and the best possible, and your **Bayesian regret** (best minus yours). Each puzzle shows its category and its **logical entropy** H = −Σ P log₂ P after you play, also as a fraction of its maximum log₂ K (K = 2 logical outcomes under bit-flip noise, 4 otherwise), and MWPM's pairing is drawn on the board. Puzzles are picked to match your rating, which moves with normalized decision quality (yours divided by the best possible) where the exact posterior exists, and with the physical outcome elsewhere (levels 4, 5 and 7). Decision quality takes luck out of the human-vs-decoder comparison. You can also state your confidence before applying, and the game shows how well calibrated you are. All of this comes from `qec.ml.posterior`, which enumerates every consistent error and is checked against brute force over all 4⁹ Paulis.
 
 <img src="docs/img/ambiguity.png" alt="After a decoder trap: decision quality 5% for MWPM vs 74% best, and the three likeliest error chains" width="340">
 
-**Quantum Memory** (survival mode, d=3 or d=5, your choice of qubit budget): 3% depolarizing noise arrives every cycle and stays until you correct it. A cosmic ray hits a 3×3 patch in 3% of cycles. Each cycle has a 20 s (d=3) or 30 s (d=5) timer. Miss three in a row and the backlog wins. Your lifetime is compared with MWPM's: on average **36 cycles at d=3 and 112 at d=5** (75 and 244 without cosmic rays), from P(t) = (1 − p_L)^t.
+**Quantum Memory** (survival mode, d=3 or d=5, your choice of qubit budget): 3% depolarizing noise arrives every cycle and stays until you correct it. A cosmic ray hits a 3×3 patch in 3% of cycles. Each cycle has a 20 s (d=3) or 30 s (d=5) timer. Miss three in a row and the backlog wins. Your lifetime is compared with MWPM's: on average **36 cycles at d=3 and 114 at d=5** (75 and 267 without cosmic rays), from P(t) = (1 − p_L)^t, the chance of no logical error in t cycles if MWPM corrects every cycle independently (a first-failure probability, not the final state's fidelity). Background noise and bursts are separate Pauli events composed by XOR (X then X is I, X then Z is Y), the same rule in the game and in `scripts/cosmic.py`.
 
 **Decoder Arena:** after every puzzle a table shows whether you, greedy, MWPM, noise-aware MWPM (Hot Qubits) and the best possible decoder (where exact ML is cheap) saved the qubit, and the panel keeps a running count for each.
 
-**Heat vision** (hint, −30): shows each qubit's exact posterior probability of having been hit, given the lights. It is computed by summing over every error consistent with the syndrome (`qec.ml.marginals`, checked against brute force over all 4⁹ Paulis). On a decoder trap it lights up the Y errors MWPM misses.
+**Heat vision** (hint, −30): shows, for the selected tool, each qubit's posterior probability of an X-or-Y error (X tool) or a Z-or-Y error (Z tool), given the lights. It is exact on levels 1, 2, 3, 6 and 8, computed by summing over every error consistent with the syndrome (`qec.ml.marginals`, checked against brute force over all 4⁹ Paulis). On levels 4 and 5 (depolarizing, d=5) it is an approximation that treats the X and Z parts as independent with probability 2p/3 each, ignoring Y correlations, and the game labels it approximate. On a decoder trap it lights up the Y errors MWPM misses.
 
 ![Lying Lights: five noisy readings per check, the tile shows the majority](docs/img/lying-lights.png)
 
@@ -97,14 +99,16 @@ Scoring: 100 per save, a speed bonus of up to 50, −20 per extra measurement, �
 
 **Threshold** (MWPM, PyMatching):
 
-| Setting | Threshold we measure | Reference |
+| Setting | Finite-size crossing (d=3 vs largest d) | Reference threshold |
 |---|---|---|
-| Perfect checks, iid bit-flips, d = 3…9 | ≈ 9.5% | ≈ 10.3% for MWPM |
+| Perfect checks, iid bit-flips, d = 3…9, logical X failure | ≈ 9.5% | ≈ 10.3% for MWPM |
 | Full circuit noise on Qiskit Aer, d = 3, 5, 7, d rounds, circuit-level DEM decoder | ≈ 0.8% (Aer depolarizing parameter) | ≈ 0.7–1% for MWPM |
 
 Below threshold the code does its job. At p = 0.2%, logical errors fall from 0.17% (d=3) to 0.05% (d=5) to 0 in 6,000 shots (d=7).
 
-**Decoder upgrade.** Our first decoder matched on a uniform space-time graph. Replacing it with the detector error model traced through the Qiskit circuit (`qec/dem.py`) cut logical errors **3–9× below threshold** on the same circuits (d=3 at p = 0.2%: 1.47% → 0.17%). The trace also verifies the CNOT schedule: no single fault flips the logical silently, and no fault flips more than two detectors.
+**Decoder upgrade.** Our first decoder matched on a uniform space-time graph. Replacing it with the detector error model traced through the Qiskit circuit (`qec/dem.py`) cut logical errors **3–9× below threshold** on the same circuits (d=3 at p = 0.2%: 1.47% → 0.17%). The trace also verifies the CNOT schedule: no single fault flips the logical silently, and no fault flips more than two detectors. Fault probabilities are combined correctly: outcomes of one noise location (the 15 Paulis of one CNOT) are mutually exclusive and add, independent locations combine by parity, (1 − Π(1 − 2q))/2. A matching graph still treats the X and Z parts of one Y fault as independent edges; `build_dem` reports hyperedges, silent faults and parallel edges with different logical effect (none at d = 3, 5). The circuit-level numbers were rerun after this fix with the same Aer samples.
+
+The two threshold rows measure different things: the first is code capacity (bit-flips on data only, logical X), the second a circuit-level Z-memory experiment, where p is Aer's depolarizing parameter (a non-identity Pauli with probability 3p/4 after a one-qubit gate, 15p/16 after a CNOT, readout flip p). The game's own DEP model instead uses p as the total non-identity probability (p/3 each).
 
 **Main finding: when a human can beat MWPM.** We compared MWPM against an exact maximum-likelihood (ML) decoder (`qec/ml.py`, brute-force sum over the stabilizer group):
 
@@ -120,8 +124,8 @@ Below threshold the code does its job. At p = 0.2%, logical errors fall from 0.1
 | **Exact matching by bitmask DP** (`qec/matching.py`) | Dijkstra distances plus a DP over subsets of lit checks. Explains MWPM's pairing in the game | Same optimal weight as PyMatching on 1,200 syndromes (d=3, 5, 7) |
 | **Greedy matching** (`qec/greedy.py`) | Baseline: repeatedly pair the closest lit checks | Weight-1 errors, syndrome cleared |
 | **Posterior and marginals** (`qec/ml.py`) | Logical-class probabilities, likeliest chains, per-qubit error probabilities | Brute force over all 4⁹ Paulis |
-| **Circuit-level DEM** (`qec/dem.py`) | Traces every Aer fault through the Qiskit circuit | No silent logical faults, no hyperedges |
-| **Puzzle classifier and adaptive pick** (`scripts/make_levels.py`, game) | Category (warm-up, easy, medium, hard, coin flip, decoder trap) and difficulty from the best decoder's error rate on that syndrome; Elo-style rating that moves on decision quality, not luck | Coin flips (equal classes) are never labelled traps |
+| **Circuit-level DEM** (`qec/dem.py`) | Traces every Aer fault through the Qiskit circuit; same-location outcomes add, independent locations combine by parity | No silent logical faults, no hyperedges, no parallel edges; 40 single faults injected in Qiskit flip the predicted detectors |
+| **Puzzle classifier and adaptive pick** (`scripts/make_levels.py`, game) | Category (warm-up, easy, medium, hard, near tie, decoder trap) and difficulty from the best decoder's error rate on that syndrome, using unrounded posteriors; near tie = the two likeliest classes within 5%; Elo-style rating on normalized decision quality | Near ties are never labelled traps; pools are calibrated against the posterior |
 
 **Exact results (no sampling).** Scope: exact for the game's noise model, i.e. perfect syndrome measurements and independent Pauli errors on data qubits. CNOT faults, hook errors and measurement errors are not in these tables; they are covered by the sampled circuit-level experiments (DEM decoder, threshold sweep, device study).
 
@@ -133,13 +137,13 @@ Below threshold the code does its job. At p = 0.2%, logical errors fall from 0.1
 | d=3 depolarizing | 7–15% above optimum | **closes 55–59% of the gap** | exact |
 | d=5 depolarizing (20,000 samples) | baseline | **19–33% fewer logical errors** below 10% noise | — |
 
-**The decoder ladder** (d=5, bit-flip noise, 20,000 samples per point): greedy matching fails **8× as often as MWPM** at p = 2% (1.47% vs 0.19%), and MWPM sits within sampling noise of ML. At d=3 greedy and MWPM made the same choice on every syndrome. In Hot Qubits, uniform MWPM saves 48% of the puzzles and noise-aware MWPM 97% (half the pool is chosen to separate them; the other half is random).
+**The decoder ladder** (d=5, bit-flip noise, 20,000 samples per point): greedy matching fails **8× as often as MWPM** at p = 2% (1.47% vs 0.19%), and MWPM sits within sampling noise of ML. At d=3 greedy and MWPM made the same choice on every syndrome. In Hot Qubits, uniform MWPM saves 67% of the 120 puzzles and noise-aware MWPM 75%, where half the pool is syndromes on which the two disagree. (An earlier version picked those puzzles by which decoder got the hidden error right, which inflated this to 48% vs 97%; we removed that bias.)
 
 **What real hardware does to it.** Transpiled for a 156-qubit IBM Heron heavy-hex layout (degree 3, while the surface code wants degree 4), the 2-round d=3 syndrome circuit grows from 48 to 177 two-qubit gates (about 43 SWAPs) and from depth 15 to 162. Under noise built from the same chip's calibration, detectors fire with no error present 10.1% of the time, against 3.2% for the same logical circuit on all-to-all wiring with the median error rates. Per-gate noise is identical; routing alone triples the false alarms. That is the practical case for IBM's move to qLDPC codes with longer-range couplers. (Our device model has no idle decoherence, so real hardware would do worse.)
 
 **Cosmic rays create an error floor.** With 1% bit-flips, the logical error rate falls from 1.6×10⁻³ (d=3) to 5×10⁻⁶ (d=9). Add a burst in 1% of cycles and the picture changes. 5×5 bursts leave d=9 at 2.9×10⁻⁴, about 60 times worse. Whole-chip events pin every distance at about 5×10⁻³ (the burst rate times one half). Beyond a point, more distance buys nothing; the fix has to be physical (shielding, gap engineering) or architectural.
 
-**Statistics.** Threshold points carry binomial 95% intervals (shown in the chart tooltips). The crossing we report is a **finite-size crossing** of the d=3 and d=7 curves, not an asymptotic threshold. Human results are shown separately from Monte Carlo curves, because a few dozen puzzles cannot match 6,000 to 50,000 shots.
+**Statistics.** Threshold points carry Wilson 95% intervals (shown in the chart tooltips); zero observed failures is shown as "0 of N" with its upper bound, not as a zero rate. The crossing we report is a **finite-size crossing** of the smallest and largest code, not an asymptotic threshold. Human results are shown separately from Monte Carlo curves, because a few dozen puzzles cannot match 6,000 to 50,000 shots: your curve lists failures and totals per noise level with Wilson intervals, is conditioned on at least one lit check, may include hints, and in Lying Lights the decoders see all five readings while you may see fewer.
 
 ## Verification
 

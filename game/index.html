@@ -267,7 +267,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
 <section class="prose" id="science">
   <div class="wrap">
     <h2>Why a bigger code only helps below the threshold</h2>
-    <p>A distance-<i>d</i> code survives any (<i>d</i>−1)/2 errors, but it also has more qubits that can fail. When noise is low, the extra protection wins and logical errors fall steeply with <i>d</i>. Above a critical noise rate the extra qubits lose, and bigger codes do worse. The point where the curves cross is the threshold. These curves come from the same Qiskit circuits that generated the game.</p>
+    <p>A distance-<i>d</i> code survives any (<i>d</i>−1)/2 errors, but it also has more qubits that can fail. When noise is low, the extra protection wins and logical errors fall steeply with <i>d</i>. Above a critical noise rate the extra qubits lose, and bigger codes do worse. Where the curves of the smallest and largest code cross is a finite-size estimate of the threshold; the true threshold is the limit for very large codes. The two charts measure different things and should not be compared point by point: the left one is a full circuit-level memory experiment (logical X flips of a stored |0⟩), the right one only bit-flips on data qubits with perfect checks.</p>
     <div class="charts">
       <figure class="chart" id="chart-cl"></figure>
       <figure class="chart" id="chart-cc"></figure>
@@ -279,7 +279,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
       <figure class="chart" id="chart-ml"></figure>
       <div>
         <h3 style="font-family:var(--display);font-size:1.25rem;margin:0 0 6px">What a decoder trap looks like</h3>
-        <p>Two Y errors sit on the same row. Each one lights an amber and a blue check. MWPM solves bit-flips and phase-flips as two separate puzzles, so it sees three cheap single flips and picks them. Those flips join the real errors into an edge-to-edge chain. A player who reads the paired lights as one Y each picks the right answer. Level 3 is built from these: half of its puzzles are traps like this one.</p>
+        <p>Two Y errors sit on the same row. Each one lights an amber and a blue check. MWPM solves bit-flips and phase-flips as two separate puzzles, so it sees three cheap single flips and picks them. Those flips join the real errors into an edge-to-edge chain. A player who reads the paired lights as one Y each picks the likelier answer. About half of Level 3’s puzzles are syndromes like this one, where the likeliest logical outcome differs from MWPM’s. They are chosen from the lights alone, so the hidden error still follows the noise model and the likelier answer is sometimes wrong.</p>
         <p>With pure bit-flip noise there is no such edge. Computed exactly with syndrome-space dynamic programming, MWPM is optimal at distance 3 and at most about 1% off at distance 5.</p>
         <p>Scope: “exact” here means exact for the game’s model, perfect syndrome measurements and independent errors on data qubits. Gate faults, hook errors and measurement errors are covered by the circuit-level simulations above, which are sampled.</p>
         <p>How we compute “exact”: rather than listing every possible error (2<sup>25</sup> of them at distance 5), we push probability through a table indexed by the syndrome and the logical outcome, one qubit at a time. The table has 2<sup>13</sup> entries at distance 5 and gives the probability of every syndrome with each logical outcome, so the optimum, and the error rate of any decoder, comes out with no sampling noise.</p>
@@ -300,8 +300,8 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
     <h2 style="margin-top:56px">Cosmic rays: errors that distance cannot fix</h2>
     <p>Everything above assumes errors strike qubits independently. Real chips also see rare events, such as cosmic-ray impacts, that disturb many neighbouring qubits at once. A bigger code suppresses independent errors exponentially, but a burst larger than the code can absorb gets through no matter what. The logical error rate stops falling and lands on a floor set by how often bursts happen.</p>
     <div class="charts"><figure class="chart" id="chart-cosmic"></figure><figure class="chart" id="chart-surv"></figure></div>
-    <h2 style="margin-top:56px">Your own threshold curve</h2>
-    <p id="you-empty">Play the last level, Find Your Threshold, to draw your logical-error curve here. It is compared with MWPM and the best possible decoder on exactly the puzzles you played, and it adds up over every run.</p>
+    <h2 style="margin-top:56px">Your own logical-error curve</h2>
+    <p id="you-empty">Play the last level, Your Logical Error Curve, to draw your logical-error curve here. It is compared with MWPM and the best possible decoder on exactly the puzzles you played, and it adds up over every run.</p>
     <div class="charts"><figure class="chart" id="chart-you" hidden></figure></div>
     <h2 style="margin-top:56px;font-size:1.8rem">You against the decoder</h2>
     <p id="vs-empty">Finish a level and your results will appear here, next to the decoder’s results on the same puzzles.</p>
@@ -532,7 +532,10 @@ function update() {
   });
   const hb = $('#hint');
   hb.disabled = st.heatOn || reveal;
-  hb.textContent = st.heatOn ? `Showing likely ${st.xOnly ? 'X' : st.tool} errors` : 'Show likely errors (−30)';
+  hb.textContent = st.heatOn ? `Showing chance of ${st.xOnly ? 'an X' : `an ${st.tool} or Y`} error${L.heat_exact ? '' : ' (approximate)'}`
+    : 'Show likely errors (−30)';
+  hb.title = L.heat_exact ? 'Exact posterior per qubit, given the lights.'
+    : 'Approximate: X and Z parts computed separately with 2p/3 each, ignoring Y correlations.';
   document.querySelectorAll('#tools .seg button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.tool === st.tool)));
   document.querySelectorAll('#confbox .seg button').forEach(b => b.setAttribute('aria-checked', String(+b.dataset.conf === st.conf)));
   $('#read-text').textContent = `Readings taken: ${st.shown} of ${L.readings}. Tiles show the majority; striped tiles are a tie.`;
@@ -561,7 +564,8 @@ function applyFix() {
     st.qsum.n++;
     if (st.conf) { calib.push([st.conf, q.you, ok ? 1 : 0]); localStorage.setItem('sh-calib', JSON.stringify(calib.slice(-1000))); }
   }
-  {                                   // Elo-style update; the "score" is decision quality, so luck does not move it
+  {                                   // Elo-style update on normalized decision quality q/q* where the exact posterior exists
+                                      // (luck does not move it); elsewhere on the physical outcome, which does include luck
     const expect = 1 / (1 + 10 ** ((st.P.rating - rating.r) / 400));
     const actual = q ? (q.best ? q.you / q.best : 0) : (ok ? 1 : 0);
     rating.r += 32 * (actual - expect); rating.n++;
@@ -593,7 +597,7 @@ function applyFix() {
   const P = st.P;
   dec.textContent = P.mwpm_ok ? 'MWPM saved this one.'
     : P.wmwpm_ok ? 'MWPM took the shortest path through reliable qubits. The noise-aware decoder knew the dashed qubits fail ten times as often, so it chose the longer but likelier path and saved it.'
-    : P.ml_ok && P.cat === 'Decoder trap' ? 'The decoder fell into a trap here: it fixed the X and Z parts separately and missed that Y errors explain both at once. The most likely explanation would have saved it.'
+    : P.ml_ok && P.cat === 'Decoder trap' && L.noise === 'DEP' ? 'The decoder fell into a trap here: it fixed the X and Z parts separately and missed that Y errors explain both at once. The most likely explanation would have saved it.'
     : P.ml_ok === false ? 'The decoder failed too, and so would a perfect one: the most likely explanation was simply wrong this time.'
     : 'The decoder failed this one too.';
   const tbl = document.createElement('table'); tbl.className = 'arena';
@@ -604,13 +608,19 @@ function applyFix() {
     const c = r.insertCell(); c.className = won ? 'w' : 'l'; c.textContent = won ? '✓ saved' : '✗ lost';
   }
   R.append(head, body, dec, tbl);
+  if (L.readings > 1) {
+    const rd = document.createElement('p'); rd.className = 'memnote';
+    rd.textContent = `The decoders used all ${L.readings} readings (majority vote); you used ${st.shown}.`;
+    R.appendChild(rd);
+  }
   if (q) R.append(...ambiguity(q));
   const P2 = st.P;
-  $('#pmeta').textContent = `Puzzle type: ${P2.cat}` + (P2.H != null ? `, ambiguity ${P2.H.toFixed(2)} bits` : '') +
+  $('#pmeta').textContent = `Puzzle type: ${P2.cat}` + (P2.H != null ? `, ambiguity ${P2.H.toFixed(2)} bits (${Math.round(100 * P2.Hn)}% of the maximum for ${L.K} logical outcomes)` : '') +
     `. Difficulty ${P2.rating}. Your rating is now ${Math.round(rating.r)}.`;
-  if (P2.cat === 'Coin flip') {
+  if (P2.cat === 'Near tie' && P2.qstar != null) {
     const cf = document.createElement('p');
-    cf.textContent = 'This was a coin flip: two logical outcomes were equally likely given the lights, so no decoder, human or machine, can beat 50% here.';
+    cf.textContent = `This was a near tie: the two likeliest logical outcomes were within 5% of each other given the lights. ` +
+      `Even the best possible decoder, human or machine, is right only ${fp(P2.qstar)} of the time on this syndrome.`;
     R.appendChild(cf);
   }
   if (P2.match) drawPairs(P2.match);
@@ -695,11 +705,23 @@ function renderYou() {
   const n = ps.reduce((a, p) => a + sweep[p].n, 0);
   const line = k => ps.map(p => [p, 1 - sweep[p][k] / sweep[p].n]);
   lineChart(fig, { title: 'You, MWPM and the best possible decoder', threshold: false, log: false,
-    sub: `Distance 3, depolarizing noise. Logical error rate on the ${n} puzzles you played (lower is better). Each run adds four puzzles per noise level, so the curve sharpens as you play more.`,
+    sub: `Distance 3, depolarizing noise, ${n} puzzles. One distance gives a logical-error curve, not a threshold. Puzzles always have at least one lit check, so these rates are conditional and higher than the physical rates above; you may also have used hints. Counts and 95% intervals below.`,
     xLabel: 'Physical error rate p per qubit',
     series: [{ name: 'You', color: '#00b894', pts: line('you') },
              { name: 'MWPM', color: '#257de0', pts: line('mwpm') },
              { name: 'Most likely', color: '#f47230', dash: true, pts: line('ml') }] });
+  const tb = document.createElement('table'); tb.setAttribute('aria-label', 'Failures per noise level');
+  const hr = tb.insertRow();
+  for (const t of ['Noise', 'Puzzles', 'You lost', 'MWPM lost', 'Most likely lost']) { const th = document.createElement('th'); th.textContent = t; hr.appendChild(th); }
+  for (const p of ps) {
+    const c = sweep[p], r = tb.insertRow();
+    r.insertCell().textContent = pct(p); r.insertCell().textContent = c.n;
+    for (const k of ['you', 'mwpm', 'ml']) {
+      const f = c.n - c[k], [lo, hi] = wilson(f, c.n);
+      r.insertCell().textContent = `${f} (${pct(lo)}–${pct(hi)})`;
+    }
+  }
+  fig.appendChild(tb);
 }
 
 function renderVs() {
@@ -826,6 +848,7 @@ function memAddErrors() {
   const L = st.L;
   for (let q = 0; q < L.data.length; q++) if (Math.random() < SURV.p) pauli(q);
   let burst = null;
+  // background and burst are separate Pauli events composed by XOR (X then X = I, X then Z = Y); scripts/cosmic.py matches
   if (Math.random() < SURV.q) {               // cosmic ray: every qubit in a patch is hit with probability 1/2
     const r0 = Math.floor(Math.random() * L.d), c0 = Math.floor(Math.random() * L.d);
     burst = { r0, c0, n: 0 };
@@ -925,6 +948,11 @@ const RAMP = { 3: '#84b9f3', 5: '#338ced', 7: '#1b64be', 9: '#0e3d7e' };
 const RAMP3 = { 3: '#84b9f3', 5: '#257de0', 7: '#0f4a96' };
 const pct = v => v === 0 ? '0%' : v >= 0.1 ? `${(v * 100).toFixed(0)}%` : v >= 0.01 ? `${(v * 100).toFixed(1).replace(/\.0$/, '')}%` : `${+(v * 100).toPrecision(2)}%`;
 
+function wilson(k, n, z = 1.96) {   // 95% binomial interval; never collapses to 0 when k = 0
+  const ph = k / n, den = 1 + z * z / n, c = (ph + z * z / (2 * n)) / den, h = z * Math.sqrt(ph * (1 - ph) / n + z * z / (4 * n * n)) / den;
+  return [Math.max(0, c - h), Math.min(1, c + h)];
+}
+
 function crossing(a, b) {   // first p where series b stops beating a (log-log interpolation)
   for (let i = 1; i < Math.min(a.length, b.length); i++) {   // tolerate a sweep that is still running
     const [p0, a0] = a[i - 1], [p1, a1] = a[i], b0 = b[i - 1][1], b1 = b[i][1];
@@ -983,7 +1011,7 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
   const ds0 = series[0].name.replace('d = ', ''), dsN = series[series.length - 1].name.replace('d = ', '');
   if (pth) {
     svgEl('line', { x1: X(pth), x2: X(pth), y1: m.t, y2: H - m.b, stroke: '#1B2333', 'stroke-dasharray': '4 4', 'stroke-width': 1 }, svg);
-    svgEl('text', { x: X(pth) - 6, y: m.t + 12, 'text-anchor': 'end', class: 'ann' }, svg).textContent = `d=${ds0}/d=${dsN} crossing ≈ ${pct(pth)}`;
+    svgEl('text', { x: X(pth) - 6, y: m.t + 12, 'text-anchor': 'end', class: 'ann' }, svg).textContent = `d=${ds0}/d=${dsN} finite-size crossing ≈ ${pct(pth)}`;
   }
   for (const s of series) {
     const pts = s.pts.filter(q => !log || q[1] > 0);
@@ -1011,7 +1039,9 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
       const row = document.createElement('div'); row.className = 'row';
       row.innerHTML = `<svg width="14" height="4"><line x1="0" y1="2" x2="14" y2="2" stroke="${s.color}" stroke-width="3"/></svg>`;
       if (!s.pts[i]) continue;
-      const v = s.pts[i][1], b = document.createElement('b'); b.textContent = v > 0 ? pct(v) + (shots ? ` ± ${pct(1.96 * Math.sqrt(v * (1 - v) / shots))}` : '') : shots ? `0 of ${shots}` : '0%';
+      const v = s.pts[i][1], b = document.createElement('b');
+      const ci = shots ? wilson(Math.round(v * shots), shots) : null;                  // 95% Wilson interval
+      b.textContent = (v > 0 ? pct(v) : shots ? `0 of ${shots}` : '0%') + (ci ? ` (${pct(ci[0])}–${pct(ci[1])})` : '');
       const n = document.createElement('span'); n.textContent = s.name;
       row.append(b, n); tip.appendChild(row);
     }
@@ -1041,10 +1071,10 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
 if (window.THRESHOLD) {
   const T = window.THRESHOLD;
   lineChart($('#chart-cl'), { title: 'Full circuit noise', data: T.circuit_level, colors: RAMP3, shots: T.shots,
-    sub: `Every gate, idle step and measurement fails with probability p. Qiskit circuits on Aer, d rounds of checks, ${T.shots.toLocaleString()} shots per point, decoded with an error model traced through the same circuit.`,
+    sub: `p is Aer’s depolarizing parameter: after each gate a random non-identity Pauli with probability 3p/4 (one qubit) or 15p/16 (CNOT), and each readout flips with probability p. Qiskit circuits on Aer, d rounds, ${T.shots.toLocaleString()} shots per point, decoded with an error model traced through the same circuit.`,
     xLabel: 'Physical error rate p per operation' });
   lineChart($('#chart-cc'), { title: 'Perfect checks (the game’s setting)', data: T.code_capacity, colors: RAMP, shots: 50000,
-    sub: 'Only data qubits fail, checks are read perfectly, as in levels 1 to 5. 50,000 samples per point.',
+    sub: 'Bit-flips on data qubits only, checks read perfectly (the setting of level 1). Logical X failure rate, 50,000 samples per point.',
     xLabel: 'Bit-flip probability per qubit' });
 }
 if (window.MLGAP && window.EXACT) {
@@ -1086,7 +1116,7 @@ if (window.COSMIC) {
   const curve = pl => ts.map(t => [t, (1 - pl) ** t]);
   lineChart($('#chart-surv'), { title: 'How long a logical qubit lives', threshold: false, log: false, xlog: false, markers: false,
     xfmt: v => `${v}`, xName: 'Cycle', xTicks: [0, 50, 100, 150, 200, 250, 300], yLabel: 'Chance still intact', xLabel: 'Error-correction cycles',
-    sub: `Quantum Memory settings: ${pct(C.survival.p)} depolarizing noise per cycle, cosmic rays in ${pct(C.survival.q)} of cycles. MWPM with no time limit; P(t) = (1 − p_L)^t.`,
+    sub: `Quantum Memory settings: ${pct(C.survival.p)} depolarizing noise per cycle, cosmic rays in ${pct(C.survival.q)} of cycles. MWPM with no time limit. P(t) = (1 − p_L)^t is the chance of no logical error in t cycles, assuming every cycle starts clean.`,
     series: [{ name: 'd = 3', color: '#84b9f3', pts: curve(D[3].pl) }, { name: 'd = 3, cosmic', color: '#84b9f3', dash: true, pts: curve(D[3].pl_cosmic) },
              { name: 'd = 5', color: '#1b64be', pts: curve(D[5].pl) }, { name: 'd = 5, cosmic', color: '#1b64be', dash: true, pts: curve(D[5].pl_cosmic) }] });
 }
