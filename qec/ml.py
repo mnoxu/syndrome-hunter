@@ -17,13 +17,18 @@ def _span(H):
     return coeffs @ H % 2
 
 
+def _w(E, p):
+    """Probability of each row of E under independent flips; p is a scalar or one value per qubit."""
+    p = np.broadcast_to(np.asarray(p, float), E.shape[-1:])
+    return np.exp(E @ np.log(p) + (1 - E) @ np.log1p(-p))
+
+
 def ml_x(code, cx, p):
-    """X-only iid noise: given any correction cx matching the Z-syndrome, return the ML correction."""
+    """X-only noise (p scalar or per qubit): given any correction cx matching the Z-syndrome, return the ML correction."""
     G = _span(code.Hx)       # X stabilizers: X errors that differ by these are equivalent
     best, best_w = None, -1
     for cand in (cx, cx ^ code.XL):
-        wt = ((cand ^ G).sum(1))
-        w = np.sum(p ** wt * (1 - p) ** (code.n - wt))
+        w = _w(cand ^ G, p).sum()
         if w > best_w:
             best, best_w = cand, w
     return best
@@ -50,8 +55,7 @@ def marginals_indep(c, p, G, L):
 
     Every error consistent with the syndrome is c + g (+ L) for g in the stabilizer span G."""
     E = np.concatenate([c ^ G, c ^ L ^ G])
-    wt = E.sum(1)
-    w = p ** wt * (1 - p) ** (len(c) - wt)
+    w = _w(E, p)
     return w @ E / w.sum()
 
 
@@ -62,7 +66,7 @@ def marginals(code, noise, p, cx, cz):
     X and Z parts as independent with p_eff = 2p/3 (ignores Y correlations)."""
     z = np.zeros(code.n)
     GX, GZ = _span(code.Hx), _span(code.Hz)
-    if noise == 'X':
+    if noise in ('X', 'HOT'):            # HOT: X-only with one error probability per qubit
         return marginals_indep(cx, p, GX, code.XL), z
     if noise == 'XZ':
         return marginals_indep(cx, p, GX, code.XL), marginals_indep(cz, p, GZ, code.ZL)
