@@ -75,6 +75,9 @@ h1{font-family:var(--display);font-weight:800;font-size:clamp(2.2rem,5vw,3.6rem)
 .dec-ring{fill:none;stroke:var(--ok);stroke-width:3;stroke-dasharray:7 6;opacity:0}
 .heat{fill:var(--err);pointer-events:none;opacity:0;transition:opacity .2s}
 .qubit .heat-t{font:700 17px var(--body);fill:var(--ink);text-anchor:end;dominant-baseline:auto;pointer-events:none;paint-order:stroke;stroke:#fff;stroke-width:5px;stroke-linejoin:round}
+.dec-pair{stroke:var(--ok);stroke-width:5;stroke-dasharray:2 9;stroke-linecap:round;opacity:0;pointer-events:none}
+.reveal.show-dec .dec-pair{opacity:1}
+.pmeta{color:var(--ink-2);font-size:.92rem;margin:-8px 0 14px}
 .reveal .err-ring.on,.reveal .err-tag.on{opacity:1}
 .reveal.show-dec .dec-ring.on{opacity:1}
 .reveal .qubit{cursor:default}
@@ -186,6 +189,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
         <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="#1B2333"/></svg>Your flip</li>
         <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="none" stroke="#C2255C" stroke-width="3"/></svg>Actual error</li>
         <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="none" stroke="#24875D" stroke-width="2" stroke-dasharray="3 3"/></svg>Decoder’s fix</li>
+        <li><svg width="22" height="18"><line x1="2" y1="9" x2="20" y2="9" stroke="#24875D" stroke-width="4" stroke-dasharray="1 5" stroke-linecap="round"/></svg>How MWPM paired the lights</li>
         <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="#C2255C" fill-opacity=".55"/></svg>Hint: chance this qubit is hit</li>
         <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="#FCEEF2" stroke="#1B2333" stroke-width="2" stroke-dasharray="4 3"/></svg>Hot qubit (fails more often)</li>
       </ul>
@@ -194,6 +198,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
       <p class="lvl" id="lvl-num"></p>
       <h2 id="lvl-name"></h2>
       <p id="lvl-blurb"></p>
+      <p class="pmeta" id="pmeta"></p>
       <div id="tools">
         <span class="field-label" id="tool-label">Flip type <small>(keys X and Z)</small></span>
         <div class="seg" role="radiogroup" aria-labelledby="tool-label">
@@ -273,13 +278,17 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
       <div>
         <h3 style="font-family:var(--display);font-size:1.25rem;margin:0 0 6px">What a decoder trap looks like</h3>
         <p>Two Y errors sit on the same row. Each one lights an amber and a blue check. MWPM solves bit-flips and phase-flips as two separate puzzles, so it sees three cheap single flips and picks them. Those flips join the real errors into an edge-to-edge chain. A player who reads the paired lights as one Y each picks the right answer. Level 3 is built from these: half of its puzzles are traps like this one.</p>
-        <p>With pure bit-flip noise there is no such edge. At distance 3, MWPM and maximum likelihood made the same choice for every syndrome, and at distance 5 they stayed within 1.5% of each other.</p>
+        <p>With pure bit-flip noise there is no such edge. Computed exactly with syndrome-space dynamic programming, MWPM is optimal at distance 3 and at most about 1% off at distance 5.</p>
+        <p>How we compute “exact”: rather than listing every possible error (2<sup>25</sup> of them at distance 5), we push probability through a table indexed by the syndrome and the logical outcome, one qubit at a time. The table has 2<sup>13</sup> entries at distance 5 and gives the probability of every syndrome with each logical outcome, so the optimum, and the error rate of any decoder, comes out with no sampling noise.</p>
       </div>
     </div>
     <h3 style="font-family:var(--display);font-size:1.4rem;margin:40px 0 6px">The decoder ladder</h3>
     <p id="ladder-summary"></p>
     <div class="charts"><figure class="chart" id="chart-ladder"></figure>
-      <div><p>Greedy matching pairs the two closest lit checks, commits, and repeats. MWPM chooses all the pairs at once so the total length is smallest. At distance 3 there is so little room that both always make the same choice. At distance 5 greedy makes local choices that block a better global one. In <b>Hot Qubits</b>, a fourth decoder joins: MWPM with each qubit weighted by log((1−p)/p) from a calibration map, the same idea real hardware decoders use.</p></div>
+      <figure class="chart" id="chart-corr5"></figure>
+    </div>
+    <div class="charts">
+      <div><p>Greedy matching pairs the two closest lit checks, commits, and repeats. MWPM chooses all the pairs at once so the total length is smallest. At distance 3 there is so little room that both always make the same choice. At distance 5 greedy makes local choices that block a better global one. In <b>Hot Qubits</b>, a fourth decoder joins: MWPM with each qubit weighted by log((1−p)/p) from a calibration map, the same idea real hardware decoders use. Under depolarizing noise (levels 3, 4, 5 and 8) our own correlated MWPM joins as well.</p></div>
     </div>
     <h2 style="margin-top:56px">What a real chip does to the same circuit</h2>
     <p>The surface code wants every check to touch four neighbours. IBM’s heavy-hex chips give each qubit at most three. We transpiled our distance-3 syndrome circuit (two rounds) for a 156-qubit Heron layout and ran it with noise built from that device’s calibration data. With no error injected at all, every detector should stay dark.</p>
@@ -315,6 +324,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
 <script src="ml_gap.js"></script>
 <script src="device.js"></script>
 <script src="cosmic.js"></script>
+<script src="exact.js"></script>
 <script>
 'use strict';
 const LEVELS = window.LEVELS.levels;
@@ -334,8 +344,9 @@ const sweep = JSON.parse(localStorage.getItem('sh-sweep') || '{}');
 const calib = JSON.parse(localStorage.getItem('sh-calib') || '[]');
 const survBest = JSON.parse(localStorage.getItem('sh-surv') || '{}');
 const fp = v => v > 0 && v < 0.01 ? '<1%' : `${Math.round(v * 100)}%`;
+const rating = JSON.parse(localStorage.getItem('sh-rating') || '{"r": 1200, "n": 0}');
 let st = null;
-const DECODERS = [['greedy_ok', 'Greedy'], ['mwpm_ok', 'MWPM'], ['wmwpm_ok', 'Noise-aware MWPM'], ['ml_ok', 'Best possible']];
+const DECODERS = [['greedy_ok', 'Greedy'], ['mwpm_ok', 'MWPM'], ['wmwpm_ok', 'Noise-aware MWPM'], ['corr_ok', 'Correlated MWPM (ours)'], ['ml_ok', 'Best possible']];
 
 // ---------------------------------------------------------------- levels
 function renderLevels() {
@@ -371,9 +382,10 @@ function startLevel(id) {
   if (L.sweep) {                       // threshold challenge: equal share per noise level, rising p
     const per = round / L.sweep.length;
     order = L.sweep.flatMap(p => shuffle([...L.puzzles.keys()].filter(i => L.puzzles[i].p === p)).slice(0, per));
-  } else order = shuffle([...L.puzzles.keys()]).slice(0, round);
+  } else order = [];                 // filled one puzzle at a time, matched to the player's rating
   st = { L, order, round, k: 0, score: 0, you: 0, dec: 0, log: [], tool: 'X', xOnly: L.noise === 'X' || L.noise === 'HOT',
          decs: DECODERS.filter(([k]) => k in L.puzzles[0]), saved: {}, qsum: { you: 0, dec: 0, best: 0, n: 0 } };
+  if (!L.sweep) { st.pool = shuffle([...L.puzzles.keys()]); st.order.push(pickAdaptive()); }
   const sv = $('#saved'); sv.textContent = '';
   for (const [k, name] of [['you', 'You'], ...st.decs]) {
     st.saved[k] = 0;
@@ -471,6 +483,7 @@ function loadPuzzle() {
   $('#clear').disabled = false;
   $('#readbox').hidden = L.readings < 2;
   st.heatOn = false; st.conf = null;
+  $('#pmeta').textContent = `Puzzle difficulty ${P.rating}. Your rating ${Math.round(rating.r)}.`;
   $('#hint').hidden = !P.heat;
   $('#confbox').hidden = !P.post;
   update();
@@ -545,6 +558,12 @@ function applyFix() {
     st.qsum.n++;
     if (st.conf) { calib.push([st.conf, q.you, ok ? 1 : 0]); localStorage.setItem('sh-calib', JSON.stringify(calib.slice(-1000))); }
   }
+  {                                   // Elo-style update; the "score" is decision quality, so luck does not move it
+    const expect = 1 / (1 + 10 ** ((st.P.rating - rating.r) / 400));
+    const actual = q ? (q.best ? q.you / q.best : 0) : (ok ? 1 : 0);
+    rating.r += 32 * (actual - expect); rating.n++;
+    localStorage.setItem('sh-rating', JSON.stringify(rating));
+  }
   const secs = (performance.now() - st.t0) / 1000;
   const speed = ok ? Math.round(50 * Math.max(0, 1 - secs / 45)) : 0;
   const cost = 20 * (st.shown - 1) + (st.heatOn ? 30 : 0);
@@ -583,6 +602,15 @@ function applyFix() {
   }
   R.append(head, body, dec, tbl);
   if (q) R.append(...ambiguity(q));
+  const P2 = st.P;
+  $('#pmeta').textContent = `Puzzle type: ${P2.cat}` + (P2.H != null ? `, ambiguity ${P2.H.toFixed(2)} bits` : '') +
+    `. Difficulty ${P2.rating}. Your rating is now ${Math.round(rating.r)}.`;
+  if (P2.cat === 'Coin flip') {
+    const cf = document.createElement('p');
+    cf.textContent = 'This was a coin flip: two logical outcomes were equally likely given the lights, so no decoder, human or machine, can beat 50% here.';
+    R.appendChild(cf);
+  }
+  if (P2.match) drawPairs(P2.match);
   $('#board').classList.add('reveal');
   $('#board').classList.toggle('show-dec', $('#show-dec').checked);
   $('#dec-toggle').hidden = false;
@@ -591,8 +619,17 @@ function applyFix() {
   update();
 }
 
+function pickAdaptive() {
+  // ponytail: nearest-rating pick among the 5 closest unused puzzles; a proper IRT model needs real player data
+  const used = new Set(st.order);
+  const cand = st.pool.filter(i => !used.has(i))
+    .sort((a, b) => Math.abs(st.L.puzzles[a].rating - rating.r) - Math.abs(st.L.puzzles[b].rating - rating.r)).slice(0, 5);
+  return cand[Math.floor(Math.random() * cand.length)];
+}
+
 function next() {
   st.k++;
+  if (st.k < st.round && !st.L.sweep) st.order.push(pickAdaptive());
   if (st.k < st.round) return loadPuzzle();
   st.phase = 'done';
   const id = st.L.id, s = stats[id] || { played: 0, you: 0, dec: 0, best: 0 };
@@ -685,6 +722,22 @@ function renderVs() {
   $('#calib').hidden = !calib.length; $('#calib-empty').hidden = !!calib.length;
 }
 
+// ---------------------------------------------------------------- why MWPM chose its fix
+function drawPairs(M) {
+  const L = st.L, svg = $('#board'), top = PAD - S / 2, bottom = PAD + (L.d - 1) * S + S / 2, left = PAD - S / 2, right = PAD + (L.d - 1) * S + S / 2;
+  svg.querySelectorAll('.dec-pair').forEach(e => e.remove());
+  for (const [key, vertical] of [['z', true], ['x', false]]) {      // X chains end top/bottom, Z chains left/right
+    for (const [a, b] of M[key]) {
+      const [x1, y1] = st.stabEls[a].c;
+      let x2, y2;
+      if (b >= 0) [x2, y2] = st.stabEls[b].c;
+      else if (vertical) { x2 = x1; y2 = Math.abs(y1 - top) < Math.abs(y1 - bottom) ? top : bottom; }
+      else { y2 = y1; x2 = Math.abs(x1 - left) < Math.abs(x1 - right) ? left : right; }
+      svgEl('line', { x1, y1, x2, y2, class: 'dec-pair' }, svg);
+    }
+  }
+}
+
 // ---------------------------------------------------------------- what really happened (posterior)
 function chainThumb(L, exs, ezs) {
   const c = 16, pad = 10, size = 2 * pad + (L.d - 1) * c;
@@ -707,7 +760,8 @@ function ambiguity(q) {
   const qp = document.createElement('p'); qp.className = 'quality';
   qp.textContent = q.left
     ? `Your fix left lights on, so it could not be right. MWPM’s fix had a ${fp(q.dec)} chance; the best possible choice ${fp(q.best)}.`
-    : `Given only the lights, your fix had a ${fp(q.you)} chance of being right. MWPM’s: ${fp(q.dec)}. Best possible: ${fp(q.best)}.`;
+    : `Given only the lights, your fix had a ${fp(q.you)} chance of being right. MWPM’s: ${fp(q.dec)}. Best possible: ${fp(q.best)}. ` +
+      `Your regret: ${Math.round(100 * (q.best - q.you))} points.`;
   out.push(qp);
   const det = document.createElement('details');
   const sm = document.createElement('summary'); sm.textContent = 'What really happened? The three likeliest explanations';
@@ -719,6 +773,11 @@ function ambiguity(q) {
     cap.append(b, document.createTextNode(q.left ? '' : (clx === q.lx && clz === q.lz ? ', your fix survives' : ', your fix fails')));
     f.append(chainThumb(st.L, exs, ezs), cap);
     box.appendChild(f);
+  }
+  if (P.match) {
+    const why = document.createElement('p'); why.className = 'memnote';
+    why.textContent = `Why MWPM chose its fix: it paired the lit checks (green dotted lines on the board) so the total number of flips is smallest, ${P.match.w} here. No other pairing that clears the lights is shorter, but shorter is not the same as more likely.`;
+    out.push(why);
   }
   const note = document.createElement('p'); note.className = 'memnote';
   note.textContent = 'Every one of these produces exactly the lights you saw. The checks cannot tell them apart; only their probabilities differ.';
@@ -747,6 +806,7 @@ function startSurvival(d) {
   $('#lvl-name').textContent = L.name;
   $('#lvl-blurb').textContent = L.blurb;
   for (const id of ['#hint', '#readbox', '#confbox', '#dec-toggle']) $(id).hidden = true;
+  $('#pmeta').textContent = '';
   $('#tools').hidden = false; $('#memctl').hidden = false; $('#saved').textContent = '';
   $('#clear').disabled = false; $('#apply').textContent = 'Apply fix';
   $('#board').classList.remove('reveal', 'show-dec');
@@ -878,7 +938,7 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
     const ds = Object.keys(data).map(Number).sort((a, b) => a - b);
     series = ds.map(d => ({ name: `d = ${d}`, color: colors[d], pts: data[d] }));
   }
-  const W = 620, H = 380, m = { l: 72, r: 104, t: 14, b: 50 };
+  const W = 620, H = 380, m = { l: 72, r: 124, t: 14, b: 50 };
   const xs = series[0].pts.map(p => p[0]);
   const ys = series.flatMap(s => s.pts.map(p => p[1]).filter(v => v > 0));
   const xlo = xs[0], xhi = xs[xs.length - 1];
@@ -983,24 +1043,29 @@ if (window.THRESHOLD) {
     sub: 'Only data qubits fail, checks are read perfectly, as in levels 1 to 5. 50,000 samples per point.',
     xLabel: 'Bit-flip probability per qubit' });
 }
-if (window.MLGAP) {
-  const G = window.MLGAP, rows = G.dep_d3;
-  lineChart($('#chart-ml'), { title: 'Decoder against the best possible decoder', shots: G.samples, threshold: false,
-    sub: `Distance 3, depolarizing noise (X, Y and Z equally likely). ${G.samples.toLocaleString()} samples per point.`,
+if (window.MLGAP && window.EXACT) {
+  const G = window.MLGAP, E = window.EXACT, rows = E.dep_d3;            // [p, MWPM, correlated, optimum], all exact
+  lineChart($('#chart-ml'), { title: 'MWPM, our correlated MWPM and the optimum', threshold: false,
+    sub: 'Distance 3, depolarizing noise. Exact: every syndrome weighed by its probability, no sampling.',
     xLabel: 'Physical error rate p per qubit',
     series: [{ name: 'MWPM', color: '#257de0', pts: rows.map(r => [r[0], r[1]]) },
-             { name: 'Most likely', color: '#f47230', dash: true, pts: rows.map(r => [r[0], r[2]]) }] });
-  const L5 = G.x_d5;
-  if (L5[0].length > 3) {
-    lineChart($('#chart-ladder'), { title: 'Greedy, MWPM and the best possible decoder', shots: G.samples, threshold: false,
-      sub: `Distance 5, bit-flip noise. ${G.samples.toLocaleString()} samples per point.`, xLabel: 'Bit-flip probability per qubit',
-      series: [{ name: 'Greedy', color: '#f2a600', pts: L5.map(r => [r[0], r[3]]) },
-               { name: 'MWPM', color: '#257de0', pts: L5.map(r => [r[0], r[1]]) },
-               { name: 'Most likely', color: '#f47230', dash: true, pts: L5.map(r => [r[0], r[2]]) }] });
-    $('#ladder-summary').textContent = `At distance 5 and ${pct(L5[0][0])} noise, greedy matching fails ${(L5[0][3] / L5[0][1]).toFixed(0)} times as often as MWPM, and MWPM is already within a hair of the best possible decoder.`;
-  }
-  const gain = rows.map(r => 1 - r[2] / r[1]);
-  $('#ml-summary').textContent = `Under depolarizing noise, the best decoder makes ${Math.round(100 * Math.min(...gain))}–${Math.round(100 * Math.max(...gain))}% fewer logical errors than MWPM at distance 3. That gap is the room you have to win.`;
+             { name: 'Correlated (ours)', color: '#6a4ce2', pts: rows.map(r => [r[0], r[2]]) },
+             { name: 'Most likely', color: '#f47230', dash: true, pts: rows.map(r => [r[0], r[3]]) }] });
+  const gain = rows.map(r => 1 - r[3] / r[1]), closed = rows.map(r => (r[1] - r[2]) / (r[1] - r[3]));
+  $('#ml-summary').textContent = `Under depolarizing noise, the best decoder makes ${Math.round(100 * Math.min(...gain))}–${Math.round(100 * Math.max(...gain))}% fewer logical errors than MWPM at distance 3. That gap is the room you have to win. Our correlated MWPM, which re-weights each graph using what the other graph found, closes ${Math.round(100 * Math.min(...closed))}–${Math.round(100 * Math.max(...closed))}% of it.`;
+  const L5 = G.x_d5, X5 = E.x_d5;                                     // greedy by sampling; MWPM and optimum exact
+  lineChart($('#chart-ladder'), { title: 'Greedy, MWPM and the optimum', threshold: false, shots: G.samples,
+    sub: `Distance 5, bit-flip noise. Greedy from ${G.samples.toLocaleString()} samples per point; MWPM and the optimum exact.`, xLabel: 'Bit-flip probability per qubit',
+    series: [{ name: 'Greedy', color: '#f2a600', pts: L5.map(r => [r[0], r[3]]) },
+             { name: 'MWPM', color: '#257de0', pts: X5.map(r => [r[0], r[1]]) },
+             { name: 'Most likely', color: '#f47230', dash: true, pts: X5.map(r => [r[0], r[2]]) }] });
+  const worst = Math.max(...X5.map(r => r[1] / r[2] - 1));
+  $('#ladder-summary').textContent = `At distance 5 and ${pct(L5[0][0])} noise, greedy matching fails ${(L5[0][3] / L5[0][1]).toFixed(0)} times as often as MWPM. MWPM itself is never more than ${(100 * worst).toFixed(1)}% above the exact optimum, and at distance 3 it is exactly optimal.`;
+  const D5 = E.dep_d5;
+  lineChart($('#chart-corr5'), { title: 'Correlated MWPM at distance 5', threshold: false, shots: E.dep_d5_samples,
+    sub: `Depolarizing noise, ${E.dep_d5_samples.toLocaleString()} samples per point, the same samples for both decoders.`, xLabel: 'Physical error rate p per qubit',
+    series: [{ name: 'MWPM', color: '#257de0', pts: D5.map(r => [r[0], r[1]]) },
+             { name: 'Correlated (ours)', color: '#6a4ce2', pts: D5.map(r => [r[0], r[2]]) }] });
 }
 
 renderVs();

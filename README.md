@@ -7,7 +7,7 @@ Qiskit Fall Fest 2026 Hackathon, *Beyond* track (McGill prompt: gamifying error 
 Syndrome Hunter is a game on the surface, and an interactive quantum error correction laboratory underneath:
 
 * **Campaign:** levels that build the surface code idea by idea: syndromes, X vs Z checks, Y errors, code distance, threshold, noisy measurements.
-* **Decoder Arena:** every puzzle is also solved by **greedy matching** (our own implementation), **MWPM** (PyMatching), **noise-aware MWPM** and the **exact maximum-likelihood** decoder, so the player sees after each round who saved the qubit and why.
+* **Decoder Arena:** every puzzle is also solved by **greedy matching** (ours), **MWPM** (PyMatching), **noise-aware MWPM**, **correlated MWPM** (ours) and the **exact maximum-likelihood** decoder, so the player sees after each round who saved the qubit and why. MWPM's pairing is drawn on the board by our own exact matching algorithm.
 * **Threshold Lab:** threshold curves from Qiskit circuits up to d=9, and a level that draws the **player's own** logical-error curve against the decoders on the same puzzles.
 * **Hardware Lab:** uneven noise (Hot Qubits) and the same circuit transpiled for a real IBM heavy-hex chip with its calibration noise.
 * **Quantum Memory:** a survival mode where errors keep arriving every cycle, cosmic rays hit whole patches, and a timer turns decoding into a real-time problem.
@@ -16,7 +16,9 @@ Each mechanic is the playable form of a current research question:
 
 | Mechanic | Research question it stands for |
 |---|---|
-| *What really happened?* panel, decision quality | Degeneracy: many error chains give the same syndrome; the right object is the logical-class posterior |
+| *What really happened?* panel, decision quality, regret | Degeneracy: many error chains give the same syndrome; the right object is the logical-class posterior |
+| Coin-flip puzzles | The information limit of a syndrome: sometimes no decoder can beat 50% |
+| Correlated MWPM in the arena | Correlated decoding: recovering what independent X/Z matching throws away |
 | Y Marks the Spot, decoder ladder | When does MWPM fall short of maximum likelihood, and why (correlated X/Z errors) |
 | Hot Qubits | Noise-aware decoding with calibration data |
 | Quantum Memory timer and backlog rule | Real-time decoding: a decoder slower than the syndrome rate falls behind for good |
@@ -32,7 +34,7 @@ Noise flips qubits you can't see. The parity checks of a rotated surface code li
 ```bash
 pip install -r requirements.txt
 python -m tests.test_qec            # Qiskit syndromes == parity checks, MWPM sanity, threshold + DEM sanity
-python -m qec.ml && python -m qec.greedy && python -m qec.dem   # decoder self-tests
+python -m qec.ml && python -m qec.dp && python -m qec.greedy && python -m qec.matching && python -m qec.correlated && python -m qec.dem   # self-tests
 cd game && python -m http.server    # then open http://localhost:8000 (or just open game/index.html)
 ```
 
@@ -44,6 +46,7 @@ python -m scripts.threshold 6000    # results/threshold.json + game/threshold.js
 python -m scripts.ml_gap            # results/ml_gap.json + game/ml_gap.js        ~1.5 min
 python -m scripts.device_study      # results/device.json + game/device.js        ~40 s
 python -m scripts.cosmic            # results/cosmic.json + game/cosmic.js        ~15 s
+python -m scripts.exact             # results/exact.json + game/exact.js          ~3 min (exact DP benchmarks)
 ```
 
 The walkthrough for the presentation is [`notebooks/syndrome_hunter.ipynb`](notebooks/syndrome_hunter.ipynb), saved with its outputs.
@@ -74,7 +77,7 @@ The walkthrough for the presentation is [`notebooks/syndrome_hunter.ipynb`](note
 
 ![Hot Qubits: uniform MWPM takes the short path through good qubits and loses; noise-aware MWPM saves it](docs/img/hot-qubits.png)
 
-**What really happened?** After each puzzle on levels 1, 2, 3, 6 and 8, the game lists the three likeliest error chains that produce exactly the lights you saw, with their posterior probabilities, and whether your fix survives each one. It also gives your **decision quality**: the probability, given only the lights, that your fix was right, next to MWPM's and the best possible. Decision quality takes luck out of the human-vs-decoder comparison. You can also state your confidence before applying, and the game shows how well calibrated you are. All of this comes from `qec.ml.posterior`, which enumerates every consistent error and is checked against brute force over all 4⁹ Paulis.
+**What really happened?** After each puzzle on levels 1, 2, 3, 6 and 8, the game lists the three likeliest error chains that produce exactly the lights you saw, with their posterior probabilities, and whether your fix survives each one. It also gives your **decision quality**: the probability, given only the lights, that your fix was right, next to MWPM's and the best possible, and your **Bayesian regret** (best minus yours). Each puzzle shows its category and its **logical entropy** after you play, and MWPM's pairing is drawn on the board. Puzzles are picked to match your rating, which moves with decision quality rather than with luck. Decision quality takes luck out of the human-vs-decoder comparison. You can also state your confidence before applying, and the game shows how well calibrated you are. All of this comes from `qec.ml.posterior`, which enumerates every consistent error and is checked against brute force over all 4⁹ Paulis.
 
 <img src="docs/img/ambiguity.png" alt="After a decoder trap: decision quality 5% for MWPM vs 74% best, and the three likeliest error chains" width="340">
 
@@ -104,7 +107,29 @@ Below threshold the code does its job. At p = 0.2%, logical errors fall from 0.1
 **Main finding: when a human can beat MWPM.** We compared MWPM against an exact maximum-likelihood (ML) decoder (`qec/ml.py`, brute-force sum over the stabilizer group):
 
 * **Bit-flip noise:** MWPM is effectively optimal. At d=3 it agreed with ML on every syndrome, and at d=5 they were within 1.5%. A player can at best tie.
-* **Depolarizing noise:** ML makes **7–17% fewer logical errors** at d=3. The gap comes from **Y errors**. MWPM matches the X and Z parts independently, so one Y costs it two. A player who reads a paired amber and blue light as a single Y error has information the decoder discards. Level 3 is built from exactly these cases.
+* **Depolarizing noise:** ML makes **7–15% fewer logical errors** at d=3 (exact). The gap comes from **Y errors**. MWPM matches the X and Z parts independently, so one Y costs it two. A player who reads a paired amber and blue light as a single Y error has information the decoder discards. Level 3 is built from exactly these cases.
+
+## Our algorithms
+
+| Algorithm | What it does | Verified against |
+|---|---|---|
+| **Syndrome-space DP** (`qec/dp.py`) | Pushes probability through a table indexed by (syndrome, logical class), one qubit at a time: O(n·2^(m+k)) instead of O(2ⁿ) or O(4ⁿ). Gives the exact optimum, and the exact logical error rate of any decoder, with no sampling | Brute force over all 2⁹ patterns; coset enumeration for depolarizing noise |
+| **Correlated MWPM** (`qec/correlated.py`) | Decodes one Pauli type, uses P(Z part given X part) = 1/2 vs p/(3−2p) to re-weight the other graph, decodes again, both orders, keeps the likelier pair | All weight-1 errors; syndrome always cleared; exact benchmark |
+| **Exact matching by bitmask DP** (`qec/matching.py`) | Dijkstra distances plus a DP over subsets of lit checks. Explains MWPM's pairing in the game | Same optimal weight as PyMatching on 1,200 syndromes (d=3, 5, 7) |
+| **Greedy matching** (`qec/greedy.py`) | Baseline: repeatedly pair the closest lit checks | Weight-1 errors, syndrome cleared |
+| **Posterior and marginals** (`qec/ml.py`) | Logical-class probabilities, likeliest chains, per-qubit error probabilities | Brute force over all 4⁹ Paulis |
+| **Circuit-level DEM** (`qec/dem.py`) | Traces every Aer fault through the Qiskit circuit | No silent logical faults, no hyperedges |
+| **Puzzle classifier and adaptive pick** (`scripts/make_levels.py`, game) | Category (warm-up, easy, medium, hard, coin flip, decoder trap) and difficulty from the best decoder's error rate on that syndrome; Elo-style rating that moves on decision quality, not luck | Coin flips (equal classes) are never labelled traps |
+
+**Exact results (no sampling).**
+
+| Setting | MWPM | Correlated MWPM (ours) | Optimum |
+|---|---|---|---|
+| d=3 bit-flip | **exactly optimal** at every p | — | same |
+| d=5 bit-flip | at most 1.2% above optimum | — | exact |
+| d=7 bit-flip | — | — | exact (2²⁵-state table) |
+| d=3 depolarizing | 7–15% above optimum | **closes 55–59% of the gap** | exact |
+| d=5 depolarizing (20,000 samples) | baseline | **19–33% fewer logical errors** below 10% noise | — |
 
 **The decoder ladder** (d=5, bit-flip noise, 20,000 samples per point): greedy matching fails **8× as often as MWPM** at p = 2% (1.47% vs 0.19%), and MWPM sits within sampling noise of ML. At d=3 greedy and MWPM made the same choice on every syndrome. In Hot Qubits, uniform MWPM saves 48% of the puzzles and noise-aware MWPM 97% (half the pool is chosen to separate them; the other half is random).
 
@@ -130,7 +155,7 @@ Turning decoding into a game is not new. [Decodoku](https://arxiv.org/abs/1712.0
 | McGill prompt | General hackathon rubric | Where |
 |---|---|---|
 | Qiskit (10%) | Technical execution | Qiskit circuits for every puzzle, Aer noise models, DEM traced through the circuit, transpilation to FakeFez |
-| Methods (20%) | Technical execution, originality | Exact ML and marginals, own greedy decoder, noise-aware MWPM, tests against brute force |
+| Methods (20%) | Technical execution, originality | Syndrome-space DP, correlated MWPM, bitmask-DP matching, greedy, exact ML and marginals, noise-aware MWPM, all tested against brute force or PyMatching |
 | Effect (30%) | Impact | Y-correlation finding, decoder ladder, 3–9× decoder upgrade, heavy-hex false-alarm tripling, cosmic-ray error floor, luck-free decision quality |
 | Presentation (40%) | Presentation | Playable game, notebook, this README |
 | | Personal work | See the team section below |
@@ -148,10 +173,13 @@ qec/code.py        surface code geometry, parity checks, logicals (self-test: py
 qec/sim.py         Qiskit circuits, Aer runs, MWPM decoding, memory experiment
 qec/ml.py          exact ML decoder, posterior over logical classes and error chains, marginals (self-test: python -m qec.ml)
 qec/greedy.py      greedy matching decoder, our own baseline (self-test: python -m qec.greedy)
+qec/dp.py          syndrome-space dynamic programming: exact optimum and exact decoder error rates
+qec/correlated.py  correlated MWPM, our Y-aware two-pass decoder
+qec/matching.py    exact minimum-weight matching by bitmask DP, explains MWPM in the game
 qec/dem.py         circuit-level detector error model from the Qiskit circuit (self-test: python -m qec.dem)
 scripts/           level generator, threshold sweep, decoder ladder (greedy / MWPM / ML), heavy-hex device study, cosmic rays + memory lifetimes
 tests/test_qec.py  end-to-end checks
-game/index.html    the game: a single page, no build step, data in levels.js / threshold.js / ml_gap.js / device.js / cosmic.js
+game/index.html    the game: a single page, no build step, data in levels.js / threshold.js / ml_gap.js / device.js / cosmic.js / exact.js
 notebooks/         presentation notebook
 results/           raw sweep data
 ```

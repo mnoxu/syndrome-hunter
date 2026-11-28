@@ -13,6 +13,8 @@ from qec.code import SurfaceCode
 from qec.sim import measure_puzzles, mwpm_correct, mwpm_decoders
 from qec.ml import ml_x, ml_dep, marginals, posterior
 from qec.greedy import GreedyDecoder, greedy_correct
+from qec.correlated import CorrelatedMWPM
+from qec.matching import explain
 
 PER_LEVEL = 120
 
@@ -46,6 +48,25 @@ LEVELS = [
          blurb='Twenty puzzles, four at each noise level from 4% to 20%. At the end you get your own '
                'logical-error curve next to the decoders on the same puzzles.'),
 ]
+
+
+TIE = 1.05      # a class must be 5% more likely than another to count as a real preference
+
+
+def classify(pz, lit):
+    """Puzzle category and a difficulty rating (Elo-like scale).
+
+    eps = 1 - max_b P(b | s) is the error rate of the best possible decoder on this very syndrome."""
+    if 'post' in pz:
+        pr = sorted((c[2] for c in pz['post']['cls']), reverse=True)
+        eps = 1 - pr[0]
+        mwpm = next(c[2] for c in pz['post']['cls'] if c[:2] == [0, 0])
+        trap = pr[0] > TIE * mwpm                                   # the likeliest class is clearly not MWPM's
+        coin = len(pr) > 1 and pr[0] <= TIE * pr[1]                 # two classes equally likely: no decoder can do better
+        cat = ('Decoder trap' if trap else 'Coin flip' if coin else 'Warm-up' if lit <= 2 and eps < 0.15 else
+               'Easy' if eps < 0.15 else 'Medium' if eps < 0.3 else 'Hard')
+        return cat, round(900 + 2000 * eps + 60 * lit + (300 if trap else 0))
+    return ('Easy' if lit <= 2 else 'Medium' if lit <= 5 else 'Hard'), 900 + 80 * lit
 
 
 def flip_probs(lv, p):
@@ -84,9 +105,15 @@ class Decoders:
         self.mwpm = mwpm_decoders(code)
         self.greedy = (GreedyDecoder(code.Hx), GreedyDecoder(code.Hz))
         self.weighted = None
+        self.corr = {}                            # our correlated MWPM, one per noise level (depolarizing only)
         if lv['noise'] == 'HOT':                  # noise-aware MWPM: edge weight log((1-p)/p) per qubit
             pm = np.array(lv['pmap'])
             self.weighted = pymatching.Matching.from_check_matrix(code.Hz, weights=np.log((1 - pm) / pm))
+
+    def correlated(self, p):
+        if p not in self.corr:
+            self.corr[p] = CorrelatedMWPM(self.code, p)
+        return self.corr[p]
 
     def weighted_correct(self, s):
         return self.weighted.decode(s[self.code.z_ids]).astype(np.uint8), np.zeros(self.code.n, np.uint8)
@@ -96,7 +123,12 @@ def is_trap(code, lv, D, ex, ez, s):
     cx, cz = mwpm_correct(code, s, D.mwpm)
     if not code.logical_failure(ex ^ cx, ez ^ cz):
         return False
-    bx, bz = ml_correct(code, lv, cx, cz) if lv['trap'] == 'ml' else D.weighted_correct(s)
+    if lv['trap'] == 'ml':      # a real trap: the likeliest class is clearly better than MWPM's, and it is the truth
+        cls, _ = posterior(code, lv['noise'], flip_probs(lv, lv['p']), cx, cz)
+        best = max(cls, key=cls.get)
+        truth = (int((ex ^ cx) @ code.ZL % 2), int((ez ^ cz) @ code.XL % 2))
+        return best == truth and cls[best] > TIE * cls[(0, 0)]
+    bx, bz = D.weighted_correct(s)
     return not code.logical_failure(ex ^ bx, ez ^ bz)
 
 
@@ -145,6 +177,10 @@ def main():
                       mwpm_ok=ok((cx, cz)), greedy_ok=ok(greedy_correct(code, majority, D.greedy)))
             if D.weighted is not None:
                 pz['wmwpm_ok'] = ok(D.weighted_correct(majority))
+            if lv['noise'] == 'DEP':
+                pz['corr_ok'] = ok(D.correlated(p).decode(majority))
+            if lv['readings'] == 1:     # why MWPM chose its fix: the exact pairing of lit checks (our bitmask DP)
+                pz['match'] = explain(code, majority, D.greedy)
             ml = ml_correct(code, lvp, cx, cz)
             if ml is not None:
                 pz['ml_ok'] = ok(ml)
@@ -158,7 +194,10 @@ def main():
                     assert pz['ml_ok'] == (truth == max(cls, key=cls.get)) or np.isclose(*sorted(cls.values())[-2:])
                 pz['post'] = dict(cls=[[lx, lz, round(pr, 4)] for (lx, lz), pr in cls.items()],
                                   top=[[bits(a), bits(b), round(pr, 4), lx, lz] for a, b, pr, (lx, lz) in chains])
-            for k in ('greedy_ok', 'mwpm_ok', 'wmwpm_ok', 'ml_ok'):
+                pr = np.array([v for v in cls.values() if v > 0])
+                pz['H'] = round(float(-(pr * np.log2(pr)).sum()), 3)          # logical entropy, bits
+            pz['cat'], pz['rating'] = classify(pz, int(majority.sum()))
+            for k in ('greedy_ok', 'mwpm_ok', 'wmwpm_ok', 'corr_ok', 'ml_ok'):
                 if k in pz:
                     tally[k] = tally.get(k, 0) + pz[k]
             puzzles.append(pz)
