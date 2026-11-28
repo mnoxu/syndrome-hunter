@@ -72,6 +72,8 @@ h1{font-family:var(--display);font-weight:800;font-size:clamp(2.2rem,5vw,3.6rem)
 .err-ring{fill:none;stroke:var(--err);stroke-width:5;opacity:0}
 .qubit .err-tag{font:700 22px var(--body);fill:var(--err);opacity:0}
 .dec-ring{fill:none;stroke:var(--ok);stroke-width:3;stroke-dasharray:7 6;opacity:0}
+.heat{fill:var(--err);pointer-events:none;opacity:0;transition:opacity .2s}
+.qubit .heat-t{font:700 17px var(--body);fill:var(--ink);text-anchor:end;dominant-baseline:auto;pointer-events:none;paint-order:stroke;stroke:#fff;stroke-width:5px;stroke-linejoin:round}
 .reveal .err-ring.on,.reveal .err-tag.on{opacity:1}
 .reveal.show-dec .dec-ring.on{opacity:1}
 .reveal .qubit{cursor:default}
@@ -158,6 +160,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
         <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="#1B2333"/></svg>Your flip</li>
         <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="none" stroke="#C2255C" stroke-width="3"/></svg>Actual error</li>
         <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="none" stroke="#24875D" stroke-width="2" stroke-dasharray="3 3"/></svg>Decoder’s fix</li>
+        <li><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="#C2255C" fill-opacity=".55"/></svg>Hint: chance this qubit is hit</li>
       </ul>
     </div>
     <aside class="panel" aria-label="Controls">
@@ -177,6 +180,7 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
       <div class="actions">
         <button class="btn primary" id="apply">Apply fix</button>
         <button class="btn" id="clear">Clear flips</button>
+        <button class="btn" id="hint">Show likely errors (−30)</button>
       </div>
       <div id="result" aria-live="polite"></div>
       <label class="check" id="dec-toggle" hidden><input type="checkbox" id="show-dec" checked> Show the decoder’s fix</label>
@@ -231,6 +235,9 @@ footer{padding:56px 0 40px;color:var(--ink-2);font-size:.9rem}
         <p>With pure bit-flip noise there is no such edge. At distance 3, MWPM and maximum likelihood made the same choice for every syndrome, and at distance 5 they stayed within 1.5% of each other.</p>
       </div>
     </div>
+    <h2 style="margin-top:56px">Your own threshold curve</h2>
+    <p id="you-empty">Play level 7, Find Your Threshold, to draw your logical-error curve here. It is compared with MWPM and the best possible decoder on exactly the puzzles you played, and it adds up over every run.</p>
+    <div class="charts"><figure class="chart" id="chart-you" hidden></figure></div>
     <h2 style="margin-top:56px;font-size:1.8rem">You against the decoder</h2>
     <p id="vs-empty">Finish a level and your results will appear here, next to the decoder’s results on the same puzzles.</p>
     <table id="vs-table" hidden>
@@ -260,6 +267,7 @@ const svgEl = (tag, attrs = {}, parent) => {
 const bitsOf = s => Array.from(s, Number);
 const xor = (s, arr) => s.q.reduce((a, q) => a ^ arr[q], 0);
 const stats = JSON.parse(localStorage.getItem('sh-stats') || '{}');
+const sweep = JSON.parse(localStorage.getItem('sh-sweep') || '{}');
 let st = null;
 
 // ---------------------------------------------------------------- levels
@@ -283,8 +291,13 @@ function shuffle(a) {
 
 function startLevel(id) {
   const L = LEVELS[id - 1];
-  st = { L, order: shuffle([...L.puzzles.keys()]).slice(0, ROUND), k: 0, score: 0, you: 0, dec: 0,
-         tool: 'X', xOnly: L.noise === 'X' };
+  const round = L.round || ROUND;
+  let order;
+  if (L.sweep) {                       // threshold challenge: equal share per noise level, rising p
+    const per = round / L.sweep.length;
+    order = L.sweep.flatMap(p => shuffle([...L.puzzles.keys()].filter(i => L.puzzles[i].p === p)).slice(0, per));
+  } else order = shuffle([...L.puzzles.keys()]).slice(0, round);
+  st = { L, order, round, k: 0, score: 0, you: 0, dec: 0, log: [], tool: 'X', xOnly: L.noise === 'X' };
   renderLevels();
   $('#lvl-num').textContent = `Level ${L.id} of ${LEVELS.length}, distance ${L.d}`;
   $('#lvl-name').textContent = L.name;
@@ -339,7 +352,9 @@ function buildBoard() {
     const dec = svgEl('circle', { cx, cy, r: 36, class: 'dec-ring' }, g);
     const err = svgEl('circle', { cx, cy, r: 29, class: 'err-ring' }, g);
     svgEl('circle', { cx, cy, r: 21, class: 'body' }, g);
+    const heat = svgEl('circle', { cx, cy, r: 21, class: 'heat' }, g);
     const txt = svgEl('text', { x: cx, y: cy + 1 }, g);
+    const heatT = svgEl('text', { x: cx - 24, y: cy - 24, class: 'heat-t' }, g);
     const tag = svgEl('text', { x: cx + 40, y: cy - 38, class: 'err-tag' }, g);
     g.addEventListener('click', () => toggle(q, st.tool));
     g.addEventListener('keydown', e => {
@@ -347,7 +362,7 @@ function buildBoard() {
       if (k === 'enter' || k === ' ') { e.preventDefault(); toggle(q, st.tool); }
       else if (k === 'x' || (k === 'z' && !st.xOnly)) { e.preventDefault(); toggle(q, k.toUpperCase()); }
     });
-    return { g, txt, err, dec, tag };
+    return { g, txt, err, dec, tag, heat, heatT };
   });
 }
 
@@ -370,6 +385,8 @@ function loadPuzzle() {
   $('#apply').textContent = 'Apply fix';
   $('#clear').disabled = false;
   $('#readbox').hidden = L.readings < 2;
+  st.heatOn = false;
+  $('#hint').hidden = !P.heat;
   update();
   const b = $('#board'); b.classList.remove('arrive'); void b.getBBox(); b.classList.add('arrive');
 }
@@ -389,8 +406,12 @@ function update() {
       const votes = st.reads.slice(0, st.shown).map(r => r[k] ^ corr);
       const on = votes.reduce((a, b) => a + b, 0);
       lit = on * 2 > votes.length; unsure = on * 2 === votes.length;
-      if (L.readings > 1) votes.forEach((v, i) => svgEl('circle', {
-        cx: E.c[0] + (i - (votes.length - 1) / 2) * 13, cy: E.c[1] + 22, r: 4.5, class: `pip ${v ? 'on' : 'offp'}` }, E.pips));
+      const [si, sj] = s.pos, side = sj === 0 ? -1 : sj === L.d ? 1 : 0;   // left/right edge tiles: stack pips outward
+      if (L.readings > 1) votes.forEach((v, i) => {
+        const o = (i - (votes.length - 1) / 2) * 13;
+        svgEl('circle', { cx: side ? E.c[0] + side * 15 : E.c[0] + o, cy: side ? E.c[1] + o : E.c[1] + 22,
+          r: 4.5, class: `pip ${v ? 'on' : 'offp'}` }, E.pips);
+      });
     }
     E.el.classList.toggle('lit', lit && !unsure);
     E.el.classList.toggle('unsure', unsure);
@@ -403,11 +424,17 @@ function update() {
     Q.err.classList.toggle('on', !!e); Q.tag.classList.toggle('on', !!e); Q.tag.textContent = e;
     Q.dec.classList.toggle('on', !!(st.mx[q] || st.mz[q]));
     Q.g.setAttribute('aria-pressed', String(!!(a || b)));
+    const h = st.heatOn ? st.P.heat[st.tool === 'X' || st.xOnly ? 0 : 1][q] : 0;
+    Q.heat.style.opacity = st.heatOn ? Math.min(0.85, h / 100) : 0;
+    Q.heatT.textContent = st.heatOn && h >= 1 ? `${h}%` : '';
   });
+  const hb = $('#hint');
+  hb.disabled = st.heatOn || reveal;
+  hb.textContent = st.heatOn ? `Showing likely ${st.xOnly ? 'X' : st.tool} errors` : 'Show likely errors (−30)';
   document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.tool === st.tool)));
   $('#read-text').textContent = `Readings taken: ${st.shown} of ${L.readings}. Tiles show the majority; striped tiles are a tie.`;
   $('#remeasure').disabled = reveal || st.shown >= L.readings;
-  $('#t-puzzle').textContent = `${Math.min(st.k + 1, ROUND)} of ${ROUND}`;
+  $('#t-puzzle').textContent = `${Math.min(st.k + 1, st.round)} of ${st.round}` + (L.sweep ? `, noise ${Math.round(st.P.p * 100)}%` : '');
   $('#t-score').textContent = st.score;
   $('#t-you').textContent = `${st.you} of ${st.k + (reveal ? 1 : 0)}`;
   $('#t-dec').textContent = `${st.dec} of ${st.k + (reveal ? 1 : 0)}`;
@@ -423,16 +450,17 @@ function applyFix() {
   const ok = !left && !logX && !logZ;
   const secs = (performance.now() - st.t0) / 1000;
   const speed = ok ? Math.round(50 * Math.max(0, 1 - secs / 45)) : 0;
-  const cost = 20 * (st.shown - 1);
+  const cost = 20 * (st.shown - 1) + (st.heatOn ? 30 : 0);
   const pts = Math.max(0, (ok ? 100 + speed : 0) - cost);
   st.score += pts; st.you += ok; st.dec += st.P.mwpm_ok;
+  st.log.push({ p: st.P.p, you: ok, mwpm: st.P.mwpm_ok, ml: st.P.ml_ok });
   st.phase = 'reveal';
   const R = $('#result'); R.textContent = ''; R.className = ok ? 'win' : 'lose';
   const head = document.createElement('strong');
   const body = document.createElement('p');
   if (ok) {
     head.textContent = `Protected. +${pts}`;
-    body.textContent = `Your flips and the noise cancel out.${speed ? ` Speed bonus ${speed}.` : ''}${cost ? ` Extra readings cost ${cost}.` : ''}`;
+    body.textContent = `Your flips and the noise cancel out.${speed ? ` Speed bonus ${speed}.` : ''}${cost ? ` Readings and hints cost ${cost}.` : ''}`;
   } else if (left) {
     head.textContent = 'Errors left behind';
     body.textContent = `${left} check${left > 1 ? 's were' : ' was'} still firing on the real state. ` +
@@ -452,23 +480,34 @@ function applyFix() {
   $('#board').classList.toggle('show-dec', $('#show-dec').checked);
   $('#dec-toggle').hidden = false;
   $('#clear').disabled = true;
-  $('#apply').textContent = st.k + 1 < ROUND ? 'Next puzzle' : 'See results';
+  $('#apply').textContent = st.k + 1 < st.round ? 'Next puzzle' : 'See results';
   update();
 }
 
 function next() {
   st.k++;
-  if (st.k < ROUND) return loadPuzzle();
+  if (st.k < st.round) return loadPuzzle();
   st.phase = 'done';
   const id = st.L.id, s = stats[id] || { played: 0, you: 0, dec: 0, best: 0 };
-  s.played += ROUND; s.you += st.you; s.dec += st.dec; s.best = Math.max(s.best, st.score);
+  s.played += st.round; s.you += st.you; s.dec += st.dec; s.best = Math.max(s.best, st.score);
   stats[id] = s; localStorage.setItem('sh-stats', JSON.stringify(stats));
   const R = $('#result'); R.textContent = ''; R.className = st.you >= st.dec ? 'win' : 'lose';
   const head = document.createElement('strong');
   head.textContent = st.you > st.dec ? 'You beat the decoder' : st.you === st.dec ? 'You matched the decoder' : 'The decoder wins this round';
   const p = document.createElement('p');
-  p.textContent = `You saved ${st.you} of ${ROUND}, the decoder saved ${st.dec} of ${ROUND}. Final score ${st.score}.`;
+  p.textContent = `You saved ${st.you} of ${st.round}, the decoder saved ${st.dec} of ${st.round}. Final score ${st.score}.`;
   R.append(head, p);
+  if (st.L.sweep) {
+    for (const r of st.log) {
+      const c = sweep[r.p] || (sweep[r.p] = { n: 0, you: 0, mwpm: 0, ml: 0 });
+      c.n++; c.you += r.you; c.mwpm += r.mwpm; c.ml += r.ml;
+    }
+    localStorage.setItem('sh-sweep', JSON.stringify(sweep));
+    renderYou();
+    const sb = document.createElement('button'); sb.className = 'btn'; sb.style.marginTop = '10px';
+    sb.textContent = 'See your curve'; sb.onclick = () => $('#chart-you').scrollIntoView();
+    R.appendChild(sb);
+  }
   $('#apply').textContent = 'Play this level again';
   $('#dec-toggle').hidden = true;
   if (id < LEVELS.length) {
@@ -481,6 +520,7 @@ function next() {
 
 $('#apply').onclick = applyFix;
 $('#clear').onclick = () => { if (st.phase !== 'play') return; st.cx.fill(0); st.cz.fill(0); update(); };
+$('#hint').onclick = () => { if (st.phase === 'play' && st.P.heat) { st.heatOn = true; update(); } };
 $('#remeasure').onclick = () => { if (st.shown < st.L.readings) { st.shown++; update(); } };
 $('#show-dec').onchange = e => $('#board').classList.toggle('show-dec', e.target.checked);
 document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { st.tool = b.dataset.tool; update(); });
@@ -489,6 +529,21 @@ document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if ((k === 'x' || k === 'z') && !st.xOnly) { st.tool = k.toUpperCase(); update(); }
 });
+
+function renderYou() {
+  const ps = Object.keys(sweep).map(Number).sort((a, b) => a - b);
+  const fig = $('#chart-you');
+  fig.hidden = !ps.length; $('#you-empty').hidden = !!ps.length;
+  if (!ps.length) return;
+  const n = ps.reduce((a, p) => a + sweep[p].n, 0);
+  const line = k => ps.map(p => [p, 1 - sweep[p][k] / sweep[p].n]);
+  lineChart(fig, { title: 'You, MWPM and the best possible decoder', threshold: false, log: false,
+    sub: `Distance 3, depolarizing noise. Logical error rate on the ${n} puzzles you played (lower is better). Each run adds four puzzles per noise level, so the curve sharpens as you play more.`,
+    xLabel: 'Physical error rate p per qubit',
+    series: [{ name: 'You', color: '#00b894', pts: line('you') },
+             { name: 'MWPM', color: '#257de0', pts: line('mwpm') },
+             { name: 'Most likely', color: '#f47230', pts: line('ml') }] });
+}
 
 function renderVs() {
   const tb = $('#vs-table tbody'); tb.textContent = '';
@@ -507,10 +562,10 @@ function renderVs() {
 // ---------------------------------------------------------------- charts
 const RAMP = { 3: '#84b9f3', 5: '#338ced', 7: '#1b64be', 9: '#0e3d7e' };
 const RAMP3 = { 3: '#84b9f3', 5: '#257de0', 7: '#0f4a96' };
-const pct = v => v >= 0.1 ? `${(v * 100).toFixed(0)}%` : v >= 0.01 ? `${(v * 100).toFixed(1).replace(/\.0$/, '')}%` : `${+(v * 100).toPrecision(2)}%`;
+const pct = v => v === 0 ? '0%' : v >= 0.1 ? `${(v * 100).toFixed(0)}%` : v >= 0.01 ? `${(v * 100).toFixed(1).replace(/\.0$/, '')}%` : `${+(v * 100).toPrecision(2)}%`;
 
 function crossing(a, b) {   // first p where series b stops beating a (log-log interpolation)
-  for (let i = 1; i < a.length; i++) {
+  for (let i = 1; i < Math.min(a.length, b.length); i++) {   // tolerate a sweep that is still running
     const [p0, a0] = a[i - 1], [p1, a1] = a[i], b0 = b[i - 1][1], b1 = b[i][1];
     if (a0 > 0 && b0 > 0 && b0 < a0 && b1 >= a1) {
       const f0 = Math.log(b0 / a0), f1 = Math.log(b1 / a1), t = f0 / (f0 - f1);
@@ -520,18 +575,27 @@ function crossing(a, b) {   // first p where series b stops beating a (log-log i
   return null;
 }
 
-function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, threshold = true, yLabel = 'Logical error rate' }) {
+function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, threshold = true, yLabel = 'Logical error rate', log = true }) {
   if (!series) {
     const ds = Object.keys(data).map(Number).sort((a, b) => a - b);
     series = ds.map(d => ({ name: `d = ${d}`, color: colors[d], pts: data[d] }));
   }
-  const W = 620, H = 380, m = { l: 58, r: 54, t: 14, b: 50 };
+  const W = 620, H = 380, m = { l: 58, r: 96, t: 14, b: 50 };
   const xs = series[0].pts.map(p => p[0]);
   const ys = series.flatMap(s => s.pts.map(p => p[1]).filter(v => v > 0));
-  const ylo = 10 ** Math.floor(Math.log10(Math.min(...ys))), yhi = 10 ** Math.ceil(Math.log10(Math.max(...ys)));
   const xlo = xs[0], xhi = xs[xs.length - 1];
-  const X = x => m.l + (Math.log(x / xlo) / Math.log(xhi / xlo)) * (W - m.l - m.r);
-  const Y = y => H - m.b - (Math.log(y / ylo) / Math.log(yhi / ylo)) * (H - m.t - m.b);
+  let ylo, yhi, X, Y, yTicks;
+  if (log) {
+    ylo = 10 ** Math.floor(Math.log10(Math.min(...ys))); yhi = 10 ** Math.ceil(Math.log10(Math.max(...ys)));
+    X = x => m.l + (Math.log(x / xlo) / Math.log(xhi / xlo)) * (W - m.l - m.r);
+    Y = y => H - m.b - (Math.log(y / ylo) / Math.log(yhi / ylo)) * (H - m.t - m.b);
+    yTicks = []; for (let e = Math.log10(ylo); e <= Math.log10(yhi) + 1e-9; e++) yTicks.push(10 ** e);
+  } else {
+    ylo = 0; yhi = Math.max(0.2, Math.ceil(Math.max(0, ...ys) * 5) / 5);
+    X = x => m.l + ((x - xlo) / ((xhi - xlo) || 1)) * (W - m.l - m.r);
+    Y = y => H - m.b - (y / yhi) * (H - m.t - m.b);
+    const step = yhi > 0.5 ? 0.2 : 0.1; yTicks = []; for (let v = 0; v <= yhi + 1e-9; v += step) yTicks.push(+v.toFixed(2));
+  }
 
   fig.textContent = '';
   const h = document.createElement('h3'); h.textContent = title;
@@ -543,10 +607,9 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
     li.appendChild(document.createTextNode(s.name)); lg.appendChild(li);
   }
   fig.append(h, p, lg);
-  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${title}. Line chart on log axes; see the table below for values.` }, fig);
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${title}. Line chart${log ? ' on log axes' : ''}; see the table below for values.` }, fig);
 
-  for (let e = Math.log10(ylo); e <= Math.log10(yhi) + 1e-9; e++) {
-    const v = 10 ** e;
+  for (const v of yTicks) {
     svgEl('line', { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), class: 'grid' }, svg);
     svgEl('text', { x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end', class: 'axis-t' }, svg).textContent = pct(v);
   }
@@ -560,7 +623,7 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
     svgEl('text', { x: X(pth) - 6, y: m.t + 12, 'text-anchor': 'end', class: 'ann' }, svg).textContent = `threshold ≈ ${pct(pth)}`;
   }
   for (const s of series) {
-    const pts = s.pts.filter(q => q[1] > 0);
+    const pts = s.pts.filter(q => !log || q[1] > 0);
     svgEl('polyline', { points: pts.map(q => `${X(q[0])},${Y(q[1])}`).join(' '), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
     for (const q of pts) svgEl('circle', { cx: X(q[0]), cy: Y(q[1]), r: 4, fill: s.color, stroke: '#fff', 'stroke-width': 2 }, svg);
   }
@@ -583,7 +646,8 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
     for (const s of [...series].reverse()) {
       const row = document.createElement('div'); row.className = 'row';
       row.innerHTML = `<svg width="14" height="4"><line x1="0" y1="2" x2="14" y2="2" stroke="${s.color}" stroke-width="3"/></svg>`;
-      const v = s.pts[i][1], b = document.createElement('b'); b.textContent = v > 0 ? pct(v) : `0 of ${shots}`;
+      if (!s.pts[i]) continue;
+      const v = s.pts[i][1], b = document.createElement('b'); b.textContent = v > 0 ? pct(v) : shots ? `0 of ${shots}` : '0%';
       const n = document.createElement('span'); n.textContent = s.name;
       row.append(b, n); tip.appendChild(row);
     }
@@ -606,14 +670,14 @@ function lineChart(fig, { title, sub, data, colors, series, xLabel, shots, thres
   const sm = document.createElement('summary'); sm.textContent = 'Show as table'; det.appendChild(sm);
   const tbl = document.createElement('table');
   const hr = tbl.insertRow(); for (const t of ['Physical error', ...series.map(s => s.name)]) { const th = document.createElement('th'); th.textContent = t; hr.appendChild(th); }
-  xs.forEach((x, i) => { const r = tbl.insertRow(); r.insertCell().textContent = pct(x); for (const s of series) r.insertCell().textContent = s.pts[i][1] > 0 ? pct(s.pts[i][1]) : '0'; });
+  xs.forEach((x, i) => { const r = tbl.insertRow(); r.insertCell().textContent = pct(x); for (const s of series) r.insertCell().textContent = !s.pts[i] ? 'not run yet' : s.pts[i][1] > 0 ? pct(s.pts[i][1]) : '0'; });
   det.appendChild(tbl); fig.appendChild(det);
 }
 
 if (window.THRESHOLD) {
   const T = window.THRESHOLD;
   lineChart($('#chart-cl'), { title: 'Full circuit noise', data: T.circuit_level, colors: RAMP3, shots: T.shots,
-    sub: `Every gate, idle step and measurement fails with probability p. Qiskit circuits on Aer, d rounds of checks, ${T.shots.toLocaleString()} shots per point.`,
+    sub: `Every gate, idle step and measurement fails with probability p. Qiskit circuits on Aer, d rounds of checks, ${T.shots.toLocaleString()} shots per point, decoded with an error model traced through the same circuit.`,
     xLabel: 'Physical error rate p per operation' });
   lineChart($('#chart-cc'), { title: 'Perfect checks (the game’s setting)', data: T.code_capacity, colors: RAMP, shots: 50000,
     sub: 'Only data qubits fail, checks are read perfectly, as in levels 1 to 5. 50,000 samples per point.',
@@ -631,6 +695,7 @@ if (window.MLGAP) {
 }
 
 renderVs();
+renderYou();
 startLevel(1);
 </script>
 </body>

@@ -4,6 +4,8 @@
 
 Qiskit Fall Fest 2026 Hackathon, *Beyond* track (McGill prompt: gamifying error detection, mitigation and correction, error-correction sub-track).
 
+![A decoder trap: two Y errors, and MWPM's three-flip answer that completes a logical error](docs/img/trap.png)
+
 Noise flips qubits you can't see. The parity checks of a rotated surface code light up around the damage. You click qubits to flip them back. If the noise and your flips form a chain from edge to edge, every check goes dark but the logical qubit is lost. Each puzzle is also solved by minimum-weight perfect matching (MWPM), the standard decoder, so you always know whether you beat it.
 
 ## Run it
@@ -43,6 +45,8 @@ The walkthrough for the presentation is [`notebooks/syndrome_hunter.ipynb`](note
 | 4 | Bigger Shield | d=5 | depolarizing 5% | why distance helps |
 | 5 | Edge of Threshold | d=5 | depolarizing 10% | long chains near threshold |
 | 6 | Lying Lights | d=3 | bit-flips + 10% readout errors | repeated measurement, majority vote, speed vs certainty |
+
+![Lying Lights: five noisy readings per check, the tile shows the majority](docs/img/lying-lights.png)
 
 Scoring: 100 per save, a speed bonus of up to 50, −20 per extra measurement.
 

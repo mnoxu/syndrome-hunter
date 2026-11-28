@@ -45,6 +45,38 @@ def ml_dep(code, cx, cz, p):
     return best
 
 
+def marginals_indep(c, p, G, L):
+    """P(error on each qubit | syndrome) for one Pauli type with iid flips p.
+
+    Every error consistent with the syndrome is c + g (+ L) for g in the stabilizer span G."""
+    E = np.concatenate([c ^ G, c ^ L ^ G])
+    wt = E.sum(1)
+    w = p ** wt * (1 - p) ** (len(c) - wt)
+    return w @ E / w.sum()
+
+
+def marginals(code, noise, p, cx, cz):
+    """(P(X part flipped), P(Z part flipped)) per qubit given the syndrome that (cx, cz) reproduces.
+
+    Exact for X-only, independent X/Z, and depolarizing at d=3. For depolarizing at d>3 it treats the
+    X and Z parts as independent with p_eff = 2p/3 (ignores Y correlations)."""
+    z = np.zeros(code.n)
+    GX, GZ = _span(code.Hx), _span(code.Hz)
+    if noise == 'X':
+        return marginals_indep(cx, p, GX, code.XL), z
+    if noise == 'XZ':
+        return marginals_indep(cx, p, GX, code.XL), marginals_indep(cz, p, GZ, code.ZL)
+    if code.d > 3:
+        q = 2 * p / 3
+        return marginals_indep(cx, q, GX, code.XL), marginals_indep(cz, q, GZ, code.ZL)
+    ex = np.concatenate([cx ^ GX, cx ^ code.XL ^ GX])[:, None, :]   # all X parts
+    ez = np.concatenate([cz ^ GZ, cz ^ code.ZL ^ GZ])[None, :, :]   # all Z parts
+    wt = (ex | ez).sum(2)
+    w = (p / 3) ** wt * (1 - p) ** (code.n - wt)
+    W = w.sum()
+    return (w.sum(1) @ ex[:, 0, :]) / W, (w.sum(0) @ ez[0]) / W
+
+
 if __name__ == '__main__':
     from qec.code import SurfaceCode
     from qec.sim import mwpm_correct
@@ -62,4 +94,14 @@ if __name__ == '__main__':
     cx, cz = mwpm_correct(c, c.syndrome(e, e))
     mx, mz = ml_dep(c, cx, cz, 0.1)
     assert not c.logical_failure(e ^ mx, e ^ mz)
+    # marginals: brute force over all 4^9 Paulis must agree with the coset enumeration
+    allp = np.array(list(itertools.product(range(4), repeat=c.n)))      # 0=I 1=X 2=Y 3=Z
+    AX, AZ = ((allp == 1) | (allp == 2)).astype(np.uint8), ((allp == 2) | (allp == 3)).astype(np.uint8)
+    S = np.concatenate([AX @ c.Hz.T % 2, AZ @ c.Hx.T % 2], 1)            # (Z-syndrome, X-syndrome)
+    wt = (allp > 0).sum(1); w = (0.1 / 3) ** wt * 0.9 ** (c.n - wt)
+    target = np.concatenate([c.Hz @ e % 2, c.Hx @ e % 2])
+    sel = (S == target).all(1)
+    bx, bz = (w[sel] @ AX[sel]) / w[sel].sum(), (w[sel] @ AZ[sel]) / w[sel].sum()
+    gx, gz = marginals(c, 'DEP', 0.1, cx, cz)
+    assert np.allclose(bx, gx) and np.allclose(bz, gz)
     print('ml ok')

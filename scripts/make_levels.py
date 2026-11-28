@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from qec.code import SurfaceCode
 from qec.sim import measure_puzzles, mwpm_correct, mwpm_decoders
-from qec.ml import ml_x, ml_dep
+from qec.ml import ml_x, ml_dep, marginals
 
 PER_LEVEL = 120
 LEVELS = [
@@ -25,6 +25,10 @@ LEVELS = [
     dict(id=6, name='Lying Lights', d=3, noise='X', p=0.07, readings=5, readout_p=0.10,
          blurb='The checks themselves are noisy now: each light lies 10% of the time. '
                'Measure again (costs points) and trust the majority.'),
+    dict(id=7, name='Find Your Threshold', d=3, noise='DEP', p=0.12, sweep=[0.04, 0.08, 0.12, 0.16, 0.20],
+         readings=1, readout_p=0.0, round=20,
+         blurb='Twenty puzzles, four at each noise level from 4% to 20%. At the end you get your own '
+               'logical-error curve next to the decoder and the best possible decoder on the same puzzles.'),
 ]
 
 
@@ -54,34 +58,43 @@ def ml_correct(code, lv, syn, cx, cz):
     return None
 
 
-def main():
-    rng = np.random.default_rng(1127)
-    out = {'levels': []}
-    for lv in LEVELS:
-        code, decs = SurfaceCode(lv['d']), None
-        decs = mwpm_decoders(code)
-        errs, traps, want_traps = [], [], int(lv.get('traps', 0) * PER_LEVEL)
-        while len(errs) < PER_LEVEL - want_traps or len(traps) < want_traps:
-            ex, ez = sample_error(code, lv['noise'], lv['p'], rng)
+def sample_pool(code, lv, decs, rng):
+    """Errors with a non-empty syndrome (plus the requested share of decoder traps), as (ex, ez, p)."""
+    ps = lv.get('sweep', [lv['p']])
+    per_p = PER_LEVEL // len(ps)
+    pool = []
+    for p in ps:
+        lvp = dict(lv, p=p)
+        errs, traps, want_traps = [], [], int(lv.get('traps', 0) * per_p)
+        while len(errs) < per_p - want_traps or len(traps) < want_traps:
+            ex, ez = sample_error(code, lv['noise'], p, rng)
             s = code.syndrome(ex, ez)
             if not s.any():          # empty syndrome: nothing to play
                 continue
             if want_traps:           # trap = MWPM fails but the most likely class succeeds
                 cx, cz = mwpm_correct(code, s, decs)
-                mx, mz = ml_correct(code, lv, s, cx, cz)
+                mx, mz = ml_correct(code, lvp, s, cx, cz)
                 if code.logical_failure(ex ^ cx, ez ^ cz) and not code.logical_failure(ex ^ mx, ez ^ mz):
                     if len(traps) < want_traps:
                         traps.append((ex, ez))
                     continue
-            if len(errs) < PER_LEVEL - want_traps:
+            if len(errs) < per_p - want_traps:
                 errs.append((ex, ez))
-        errs += traps
-        order = rng.permutation(len(errs))
-        errs = [errs[i] for i in order]
+        pool += [(ex, ez, p) for ex, ez in errs + traps]
+    return [pool[i] for i in rng.permutation(len(pool))]
+
+
+def main():
+    rng = np.random.default_rng(1127)
+    out = {'levels': []}
+    for lv in LEVELS:
+        code = SurfaceCode(lv['d'])
+        decs = mwpm_decoders(code)
+        pool = sample_pool(code, lv, decs, rng)
         shown = code.z_ids if lv['noise'] == 'X' else None   # X-only levels hide the X-checks
-        syn = measure_puzzles(code, errs, lv['readings'], lv['readout_p'], shown)
+        syn = measure_puzzles(code, [(ex, ez) for ex, ez, _ in pool], lv['readings'], lv['readout_p'], shown)
         puzzles, wins, ml_wins = [], 0, 0
-        for (ex, ez), rs in zip(errs, syn):
+        for (ex, ez, p), rs in zip(pool, syn):
             if lv['readout_p'] == 0:     # Qiskit measurement must agree with the parity checks
                 assert (rs == code.syndrome(ex, ez)).all()
             majority = (rs.sum(0) * 2 > len(rs)).astype(np.uint8)   # decoder sees every reading
@@ -89,23 +102,28 @@ def main():
             ok = not code.logical_failure(ex ^ cx, ez ^ cz)
             wins += ok
             pz = dict(ex=bits(ex), ez=bits(ez), readings=[bits(r) for r in rs],
-                      mx=bits(cx), mz=bits(cz), mwpm_ok=ok)
-            ml = ml_correct(code, lv, majority, cx, cz)
+                      mx=bits(cx), mz=bits(cz), mwpm_ok=ok, p=p)
+            lvp = dict(lv, p=p)
+            ml = ml_correct(code, lvp, majority, cx, cz)
             if ml is not None:
                 pz['ml_ok'] = not code.logical_failure(ex ^ ml[0], ez ^ ml[1])
                 ml_wins += pz['ml_ok']
+            if lv['readings'] == 1:      # heat-vision hint: posterior error probability per qubit (%)
+                hx, hz = marginals(code, lv['noise'], p, cx, cz)
+                pz['heat'] = [np.rint(100 * hx).astype(int).tolist(), np.rint(100 * hz).astype(int).tolist()]
             puzzles.append(pz)
+        n = len(puzzles)
         out['levels'].append(dict(
-            **lv, mwpm_rate=wins / PER_LEVEL,
+            **lv, mwpm_rate=wins / n,
             data=code.data, xl=code.XL.nonzero()[0].tolist(), zl=code.ZL.nonzero()[0].tolist(),
             stabs=[dict(pos=s['pos'], type=s['type'], q=[q for q in s['sched'] if q is not None])
                    for s in code.stabs],
             puzzles=puzzles))
-        extra = f', ML success {ml_wins / PER_LEVEL:.1%}' if 'ml_ok' in puzzles[0] else ''
-        print(f"level {lv['id']} {lv['name']}: MWPM success {wins / PER_LEVEL:.1%}{extra}")
+        extra = f', ML success {ml_wins / n:.1%}' if 'ml_ok' in puzzles[0] else ''
+        print(f"level {lv['id']} {lv['name']}: {n} puzzles, MWPM success {wins / n:.1%}{extra}")
     Path('game').mkdir(exist_ok=True)
     # a .js file (not .json) so index.html also works when opened straight from disk
-    Path('game/levels.js').write_text('window.LEVELS = ' + json.dumps(out, separators=(',', ':')) + ';\n')
+    Path('game/levels.js').write_text('window.LEVELS = ' + json.dumps(out, separators=(',', ':')) + ';' + chr(10))
 
 
 if __name__ == '__main__':

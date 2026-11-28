@@ -48,4 +48,14 @@ p3 = memory_experiment(3, 0.003, 3000, seed=7)
 p5 = memory_experiment(5, 0.003, 3000, seed=7)
 print(f'p=0.3%: d=3 -> {p3:.4f}, d=5 -> {p5:.4f}')
 assert p5 < p3
+
+# 5. circuit-level DEM: no single fault is an invisible logical error or a hyperedge,
+#    and decoding on it beats the uniform graph on the same settings
+from qec.dem import build_dem, memory_experiment_dem
+for d in (3, 5):
+    _, st = build_dem(SurfaceCode(d), d, 0.001)
+    assert st['undetectable_logical'] == 0 and st['hyper'] == 0, st
+q3 = memory_experiment_dem(3, 0.003, 3000, seed=7)
+print(f'p=0.3%, d=3: uniform graph {p3:.4f} -> circuit-level DEM {q3:.4f}')
+assert q3 < p3
 print('all tests passed')
