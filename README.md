@@ -20,8 +20,9 @@ To regenerate the data (all outputs are committed):
 
 ```bash
 python -m scripts.make_levels       # game/levels.js     ~5 s  (every puzzle measured with Qiskit on Aer)
-python -m scripts.threshold 4000    # results/threshold.json + game/threshold.js  ~5 min
+python -m scripts.threshold 6000    # results/threshold.json + game/threshold.js  ~25 min
 python -m scripts.ml_gap            # results/ml_gap.json + game/ml_gap.js        ~1.5 min
+python -m scripts.device_study      # results/device.json + game/device.js        ~40 s
 ```
 
 The walkthrough for the presentation is [`notebooks/syndrome_hunter.ipynb`](notebooks/syndrome_hunter.ipynb), saved with its outputs.
@@ -33,7 +34,9 @@ The walkthrough for the presentation is [`notebooks/syndrome_hunter.ipynb`](note
 | Rotated surface code syndrome extraction: per-check ancillas, hook-safe 4-layer CNOT schedule | `qec/sim.py` `_round` |
 | **Game puzzles:** project into the code space → inject the Pauli error → measure again on fresh ancillas. Run on `AerSimulator(method='stabilizer')` | `puzzle_circuit`, `measure_puzzles` |
 | Noisy checks (level 6): Aer `NoiseModel` readout errors on the measuring ancillas only | `measure_puzzles(readout_p=…)` |
-| Circuit-level memory experiment: depolarizing noise on H, CNOT and idle steps, readout errors, *d* rounds, space-time MWPM | `memory_circuit`, `memory_experiment` |
+| Circuit-level memory experiment: depolarizing noise on H, CNOT and idle steps, readout errors, *d* rounds | `memory_circuit`, `memory_experiment` |
+| **Circuit-level detector error model traced through the Qiskit circuit**: every Aer fault pushed through the circuit with a vectorized Pauli-frame simulator, giving the matching graph with hook edges and true weights | `qec/dem.py` |
+| **Real-device study:** transpile to IBM heavy-hex (`FakeFez`, 156 qubits), Pauli noise from its calibration data | `scripts/device_study.py` |
 
 ## Levels
 
@@ -45,10 +48,13 @@ The walkthrough for the presentation is [`notebooks/syndrome_hunter.ipynb`](note
 | 4 | Bigger Shield | d=5 | depolarizing 5% | why distance helps |
 | 5 | Edge of Threshold | d=5 | depolarizing 10% | long chains near threshold |
 | 6 | Lying Lights | d=3 | bit-flips + 10% readout errors | repeated measurement, majority vote, speed vs certainty |
+| 7 | Find Your Threshold | d=3 | depolarizing 4→20% | 20 puzzles at rising noise; draws **your own logical-error curve** next to MWPM and the optimal decoder on the same puzzles |
+
+**Heat vision** (hint, −30): shows each qubit's exact posterior probability of having been hit, given the lights. It is computed by summing over every error consistent with the syndrome (`qec.ml.marginals`, checked against brute force over all 4⁹ Paulis). On a decoder trap it lights up the Y errors MWPM misses.
 
 ![Lying Lights: five noisy readings per check, the tile shows the majority](docs/img/lying-lights.png)
 
-Scoring: 100 per save, a speed bonus of up to 50, −20 per extra measurement.
+Scoring: 100 per save, a speed bonus of up to 50, −20 per extra measurement, −30 for heat vision.
 
 ## Results
 
@@ -57,31 +63,36 @@ Scoring: 100 per save, a speed bonus of up to 50, −20 per extra measurement.
 | Setting | Threshold we measure | Reference |
 |---|---|---|
 | Perfect checks, iid bit-flips, d = 3…9 | ≈ 9.5% | ≈ 10.3% for MWPM |
-| Full circuit noise on Qiskit Aer, d = 3, 5, 7, d rounds | ≈ 0.5–0.75% | ≈ 1% with a full circuit-level matching graph |
+| Full circuit noise on Qiskit Aer, d = 3, 5, 7, d rounds, circuit-level DEM decoder | ≈ 0.8% (Aer depolarizing parameter) | ≈ 0.7–1% for MWPM |
 
-At p = 0.2% circuit noise the logical error drops from 1.5% (d=3) to 0.25% (d=5) to 0.08% (d=7).
+Below threshold the code does its job. At p = 0.2%, logical errors fall from 0.17% (d=3) to 0.05% (d=5) to 0 in 6,000 shots (d=7).
+
+**Decoder upgrade.** Our first decoder matched on a uniform space-time graph. Replacing it with the detector error model traced through the Qiskit circuit (`qec/dem.py`) cut logical errors **3–9× below threshold** on the same circuits (d=3 at p = 0.2%: 1.47% → 0.17%). The trace also verifies the CNOT schedule: no single fault flips the logical silently, and no fault flips more than two detectors.
 
 **Main finding: when a human can beat MWPM.** We compared MWPM against an exact maximum-likelihood (ML) decoder (`qec/ml.py`, brute-force sum over the stabilizer group):
 
 * **Bit-flip noise:** MWPM is effectively optimal. At d=3 it agreed with ML on every syndrome, and at d=5 they were within 1.5%. A player can at best tie.
 * **Depolarizing noise:** ML makes **7–17% fewer logical errors** at d=3. The gap comes from **Y errors**. MWPM matches the X and Z parts independently, so one Y costs it two. A player who reads a paired amber and blue light as a single Y error has information the decoder discards. Level 3 is built from exactly these cases.
 
+**What real hardware does to it.** Transpiled for a 156-qubit IBM Heron heavy-hex layout (degree 3, while the surface code wants degree 4), the 2-round d=3 syndrome circuit grows from 48 to 177 two-qubit gates (about 43 SWAPs) and from depth 15 to 162. Under noise built from the same chip's calibration, detectors fire with no error present 10.1% of the time, against 3.2% for the same logical circuit on all-to-all wiring with the median error rates. Per-gate noise is identical; routing alone triples the false alarms. That is the practical case for IBM's move to qLDPC codes with longer-range couplers. (Our device model has no idle decoherence, so real hardware would do worse.)
+
 ## Repository
 
 ```
 qec/code.py        surface code geometry, parity checks, logicals (self-test: python -m qec.code)
 qec/sim.py         Qiskit circuits, Aer runs, MWPM decoding, memory experiment
-qec/ml.py          exact ML decoder for small codes (self-test: python -m qec.ml)
-scripts/           level generator, threshold sweep, MWPM-vs-ML analysis
+qec/ml.py          exact ML decoder + posterior marginals for small codes (self-test: python -m qec.ml)
+qec/dem.py         circuit-level detector error model from the Qiskit circuit (self-test: python -m qec.dem)
+scripts/           level generator, threshold sweep, MWPM-vs-ML analysis, heavy-hex device study
 tests/test_qec.py  end-to-end checks
-game/index.html    the game: a single page, no build step, data in levels.js / threshold.js / ml_gap.js
+game/index.html    the game: a single page, no build step, data in levels.js / threshold.js / ml_gap.js / device.js
 notebooks/         presentation notebook
 results/           raw sweep data
 ```
 
 ## Limitations and next steps
 
-* The circuit-level matching graph uses uniform weights and no diagonal hook edges, so its threshold sits below the state of the art. Next step: build a detector error model from the Qiskit circuit and match on that.
+* The device study uses Pauli noise from calibration data, with no T1/T2 idling. Running the same circuit on real IBM hardware through Qiskit Runtime is the natural next step.
 * Exact ML does not scale past d=5. Tensor-network contraction (the third decoder in the prompt) is the upgrade path, and would let level 4 and 5 puzzles carry ML labels too.
 * Human-vs-decoder statistics are currently kept per browser (localStorage). A shared leaderboard would turn the game into a data source for comparing human and machine decoders.
 

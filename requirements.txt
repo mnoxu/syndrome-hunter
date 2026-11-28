@@ -4,3 +4,5 @@ pymatching>=2.2
 numpy
 matplotlib
 jupyterlab
+qiskit-ibm-runtime   # fake backends for the device study only
+pylatexenc           # circuit drawings in the notebook
